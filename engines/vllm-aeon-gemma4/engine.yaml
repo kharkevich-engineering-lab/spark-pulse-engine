@@ -1,0 +1,76 @@
+schema_version: "1"
+engine: vllm
+variant: aeon-gemma4-awq
+description: >-
+  vLLM 0.19.1rc1 for DGX Spark with AEON-7's NVFP4_AWQ patch, from the image
+  AEON-7 publishes for its Gemma 4 NVFP4 checkpoints. One node.
+# Built by AEON-7, not here: `build.external` below. Its Gemma 4 31B DECKARD
+# HERETIC checkpoint is quantized as NVFP4 with AWQ_FULL and stores per-layer
+# pre-scaling factors (pre_quant_scale); stock vLLM does not read them and
+# the model answers nonsense. The model card names this image as the one that
+# does. It is a vLLM from April 2026 with that one patch, laid out like the
+# eugr images (same workdir and site-packages as `vllm/default`), so anything
+# newer than vLLM 0.19 is not in it: use it for the checkpoints that need the
+# patch, not as a general vLLM.
+image: ghcr.io/aeon-7/vllm-spark-gemma4-nvfp4-awq
+# AEON-7 publishes `latest`, `v1` and `v2`, all three the same manifest today.
+# `v2` is the most specific of them; `version` is this definition's.
+tag: v2
+version: 0.1.0
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+build: {external: true}
+
+sources:
+  vllm:
+    image: ghcr.io/aeon-7/vllm-spark-gemma4-nvfp4-awq@sha256:c3217d20ea6f77eeacc88e61d97cfeff1dc013eb593f9d92c677df2a1a9124ac
+
+runtime:
+  python: "3.12"
+  workdir: /workspace/vllm
+  site_packages: /usr/local/lib/python3.12/dist-packages
+  # The image's ENTRYPOINT is NVIDIA's entrypoint script; Spark Pulse clears it.
+  serve: vllm serve
+  model_arg: positional
+  readiness: /v1/models
+  models_endpoint: /v1/models
+  metrics: /metrics
+  ports: {api: 8000, rendezvous: 29501}
+  cache_mounts: [~/.cache/huggingface, ~/.cache/vllm, ~/.cache/flashinfer, ~/.triton, ~/.tilelang]
+  env:
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    NCCL_IGNORE_CPU_AFFINITY: "1"
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    ulimits: {nofile: "1048576:1048576"}
+    keepalive: sleep infinity
+  # The vLLM inside takes the same multi-node flags as `vllm/default`, but only
+  # one node was ever run and the model card describes one node, so the
+  # engine is declared single-node below rather than claimed.
+  multi_node:
+    style: torchrun
+  param_flags:
+    port: --port
+    host: --host
+    tensor_parallel: --tensor-parallel-size
+    pipeline_parallel: --pipeline-parallel-size
+    gpu_memory_utilization: --gpu-memory-utilization
+    max_model_len: --max-model-len
+    max_num_batched_tokens: --max-num-batched-tokens
+    max_num_seqs: --max-num-seqs
+
+# Mods work: `git` is in the image and the paths are the ones the existing
+# mods patch (one small mod was applied in the run below). vLLM pull requests
+# as mods are off, since a current PR will not apply to a tree this old.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false}
+verified:
+  - {nodes: 1, tp: 1, model: AEON-7/Gemma-4-31B-it-DECKARD-HERETIC-Uncensored-NVFP4, date: "2026-12-03",
+     notes: "GB10, Spark Pulse 2.5.0, image digest c3217d20 (vllm
+     0.19.1rc1.dev110+gb55d830ec); about 10 tok/s single stream at a
+     131,072-token window; chat, tool call, image and video input answered.
+     Run with --quantization modelopt --dtype auto --kv-cache-dtype auto
+     --kv-cache-memory-bytes 32G --skip-mm-profiling, and with a local mod
+     that keeps the model's thinking markers so the reasoning parser can
+     split them off."}

@@ -43,6 +43,7 @@ index and pulls by digest.
 | `engines/trtllm` | `nvcr.io/nvidia/tensorrt-llm/release` | TensorRT-LLM, NVIDIA's own DGX Spark release image (external) |
 | `engines/modular-max` | `docker.io/modular/max-nvidia-full` | Modular MAX, `max serve` (external) |
 | `engines/atlas` | `docker.io/azeezish/atlas-gb10` | Atlas, a pure-Rust server, from the image its quick-start publishes (external) |
+| `engines/vllm-aeon-gemma4` | `ghcr.io/aeon-7/vllm-spark-gemma4-nvfp4-awq` | vLLM 0.19.1rc1 with AEON-7's NVFP4_AWQ patch, for its Gemma 4 NVFP4 checkpoints (external) |
 
 Index: `ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/index:latest`
 (OCI artifact holding `index.yaml`).
