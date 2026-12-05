@@ -1,0 +1,87 @@
+schema_version: "1"
+engine: vllm
+variant: qwen4
+description: >-
+  vLLM with the Qwen4 MoE model class, from the image the vLLM project itself
+  publishes for it. For Qwen4-35B-A3B until a vLLM release carries the model.
+# Built by the vLLM project, not here: `build.external` below. No vLLM release
+# has the Qwen4 MoE support yet (vllm-project/vllm#71659 is open, and it adds
+# C++ and Rust as well as Python, so it is not a patch for our queue); the
+# project publishes this image from that work, and its own DGX Spark recipe
+# (vllm-project/vllm#71760) was verified on it.
+#
+# The image has no /workspace folder. Spark Pulse up to 2.6.0 copies its
+# launch script to /workspace/exec-script.sh, and `docker cp` into a folder
+# that does not exist fails, so on those versions this variant stops with
+# "could not copy the launch script". It needs the Spark Pulse fix that makes
+# the folder first. The runs under `verified` used a locally derived image
+# that adds only that folder (`RUN mkdir -p /workspace`).
+image: docker.io/vllm/vllm-openai
+# The tag is the vLLM project's and it moves: `version` is this definition's.
+tag: qwen4
+version: 0.1.0
+# The tag is a multi-platform index and carries linux/amd64 too. Only the
+# arm64 half has been run, so only that is declared.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+build: {external: true}
+
+sources:
+  vllm:
+    image: docker.io/vllm/vllm-openai@sha256:63a160daa7b2c7eac713d2097c6d84d52d4ccf9a935788acdd610a563d39d286
+
+runtime:
+  # Not our build's layout: Python 3.14 and a different workdir.
+  python: "3.14"
+  workdir: /vllm-workspace
+  site_packages: /usr/local/lib/python3.14/dist-packages
+  # The image's own ENTRYPOINT is `vllm serve`; Spark Pulse clears it.
+  serve: vllm serve
+  model_arg: positional
+  readiness: /v1/models
+  models_endpoint: /v1/models
+  metrics: /metrics
+  ports: {api: 8000, rendezvous: 29501}
+  cache_mounts: [~/.cache/huggingface, ~/.cache/vllm, ~/.cache/flashinfer, ~/.triton, ~/.tilelang]
+  env:
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    NCCL_IGNORE_CPU_AFFINITY: "1"
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    ulimits: {nofile: "1048576:1048576"}
+    keepalive: sleep infinity
+  multi_node:
+    style: torchrun
+  param_flags:
+    port: --port
+    host: --host
+    tensor_parallel: --tensor-parallel-size
+    pipeline_parallel: --pipeline-parallel-size
+    gpu_memory_utilization: --gpu-memory-utilization
+    max_model_len: --max-model-len
+    max_num_batched_tokens: --max-num-batched-tokens
+    max_num_seqs: --max-num-seqs
+
+# No mods: there is no `git` in the image, so a mod that applies a patch has
+# nothing to apply it with, and the site-packages path is not the one the
+# existing mods are written for. A mesh was not tried.
+capabilities: {mods: false, pr_mods: false, solo: true, cluster: true, mesh: false}
+verified:
+  - {nodes: 1, tp: 1, model: local-inference-lab/Qwen4-35B-A3B-NVFP4, date: "2026-12-04",
+     notes: "GB10, Spark Pulse 2.5.0, image digest 63a160da plus a /workspace folder;
+     ready in 100 to 120 s, 34 to 39 tok/s single stream on long answers, about
+     24 GiB left on the node at a 262,144-token window; chat, tool call, image
+     and video input answered, audio input is refused by the model. Run with
+     --quantization modelopt_mixed --kv-cache-dtype fp8
+     --attention-config.indexer_kv_dtype fp8 --kv-cache-memory-bytes 32G
+     --skip-mm-profiling and MTP speculative decoding."}
+  - {nodes: 2, tp: 2, model: local-inference-lab/Qwen4-35B-A3B-NVFP4, date: "2026-12-04",
+     notes: "Two GB10 over the ConnectX link, same flags; ready in 70 to 130 s,
+     51 to 55 tok/s single stream, about 45 GiB left on each node at a
+     1,048,576-token window; three multi-hop questions over a 300,000-token
+     document answered."}
+  - {nodes: 2, tp: 2, model: dealignai/Qwen4-35B-A3B-UNCENSORED-NVFP4, date: "2026-12-04",
+     notes: "Same two nodes and flags; 53 to 59 tok/s single stream (37 to 40 on
+     one node), chat, tool call, image and video input answered."}

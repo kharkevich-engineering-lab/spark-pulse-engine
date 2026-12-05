@@ -36,6 +36,7 @@ index and pulls by digest.
 |---|---|---|
 | `engines/vllm` | `ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm` | vLLM built from source with the Spark patch queue |
 | `engines/vllm-b12x` | `.../spark-pulse-engine/vllm-b12x` | vLLM from the local-inference-lab fork plus B12X kernels |
+| `engines/vllm-qwen4` | `docker.io/vllm/vllm-openai` (tag `qwen4`) | vLLM with the Qwen4 MoE model class, the vLLM project's own image for it (external) |
 | `engines/sglang` | `.../spark-pulse-engine/sglang` | SGLang, wrapping the upstream cu130 image |
 | `engines/llama-cpp` | `.../spark-pulse-engine/llama-cpp` | llama.cpp's `llama-server`, built from source with CUDA 13 kernels for `sm_121` only |
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
