@@ -314,7 +314,7 @@ RUN --mount=type=bind,from=base,source=/workspace/vllm/nccl/build/pkg/deb,target
     apt-get update && \
     apt-get install -y --no-install-recommends \
       python3 python3-pip python3-dev curl git wget \
-      libcudnn9-cuda-13 libibverbs1 libibverbs-dev rdma-core libxcb1 earlyoom && \
+      libcudnn9-cuda-13 libibverbs1 libibverbs-dev rdma-core libxcb1 earlyoom ffmpeg && \
     apt-get install -y --no-install-recommends --allow-downgrades --allow-change-held-packages /workspace/nccl-pkg/*.deb && \
     rm -rf /var/lib/apt/lists/* && \
     pip install uv
@@ -336,6 +336,12 @@ RUN --mount=type=cache,id=uv-cache,target=/root/.cache/uv \
 # Pins go through --override so transitive deps can never swap the CUDA torch
 # for a CPU wheel. fastapi <0.137 avoids a prometheus instrumentator break.
 #
+# av, scipy, soundfile and soxr are what vLLM's `audio` extra adds beyond what
+# is already here (mistral_common comes with vLLM): without them every request
+# with an audio part answers "Please install vllm[audio]". ffmpeg, from apt
+# above, is the program the video path of some models (GLM-5.3) calls to pick
+# frames; without it a `video_url` answers "ffmpeg executable not found".
+#
 # `;`, not `&&`, between the steps: `set -e` ignores a failure anywhere in an
 # `&&` list but its last command, so with the installs chained the step exited
 # 0 when they failed — the loop after the chain succeeded on its own. That is
@@ -353,6 +359,7 @@ RUN --mount=type=bind,from=flashinfer_wheels,target=/workspace/flashinfer-wheels
       echo "fastapi[standard]>=0.115.0,<0.137.0"; } > /tmp/override.txt; \
     uv pip install /workspace/flashinfer-wheels/*.whl /workspace/vllm-wheels/*.whl --override /tmp/override.txt; \
     uv pip install fastsafetensors instanttensor --override /tmp/override.txt; \
+    uv pip install av scipy soundfile soxr --override /tmp/override.txt; \
     for f in flashinfer-wheels/.flashinfer-commit vllm-wheels/.vllm-commit vllm-wheels/.deepgemm-commit; do \
         n=$(basename "$f"); if [ -f "/workspace/$f" ]; then cp "/workspace/$f" "/workspace/$n"; else echo prebuilt > "/workspace/$n"; fi; \
     done; \
@@ -385,8 +392,9 @@ COPY --from=base /workspace/.nccl-commit /workspace/.nccl-commit
 # find_spec rather than import — importing vllm here would initialise CUDA on
 # a builder with no GPU.
 RUN set -eu; \
-    python3 -c 'import importlib.util as u, sys; missing = [p for p in ("vllm", "flashinfer", "torch") if u.find_spec(p) is None]; sys.exit("engine image is missing: " + ", ".join(missing)) if missing else print("engine packages present")'; \
-    command -v vllm
+    python3 -c 'import importlib.util as u, sys; missing = [p for p in ("vllm", "flashinfer", "torch", "av", "scipy", "soundfile", "soxr") if u.find_spec(p) is None]; sys.exit("engine image is missing: " + ", ".join(missing)) if missing else print("engine packages present")'; \
+    command -v vllm; \
+    command -v ffmpeg
 
 RUN set -eu; \
     { echo "engine: vllm"; \
@@ -464,7 +472,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
       python3 python3-pip python3-dev curl git wget \
-      libibverbs1 rdma-core libxcb1 earlyoom && \
+      libibverbs1 rdma-core libxcb1 earlyoom ffmpeg && \
     rm -rf /var/lib/apt/lists/* && \
     pip install uv
 
@@ -493,13 +501,15 @@ RUN --mount=type=cache,id=uv-cache-amd64,target=/root/.cache/uv \
         --index-strategy unsafe-best-match \
         --override /tmp/override.txt; \
     uv pip install fastsafetensors instanttensor --override /tmp/override.txt; \
+    uv pip install av scipy soundfile soxr --override /tmp/override.txt; \
     echo "${VLLM_REF}" > /workspace/.vllm-commit
 
 # The same check the arm64 image makes: an engine image without its engine is
 # worse than none.
 RUN set -eu; \
-    python3 -c 'import importlib.util as u, sys; missing = [p for p in ("vllm", "flashinfer", "torch") if u.find_spec(p) is None]; sys.exit("engine image is missing: " + ", ".join(missing)) if missing else print("engine packages present")'; \
-    command -v vllm
+    python3 -c 'import importlib.util as u, sys; missing = [p for p in ("vllm", "flashinfer", "torch", "av", "scipy", "soundfile", "soxr") if u.find_spec(p) is None]; sys.exit("engine image is missing: " + ", ".join(missing)) if missing else print("engine packages present")'; \
+    command -v vllm; \
+    command -v ffmpeg
 
 RUN set -eu; \
     { echo "engine: vllm"; \
