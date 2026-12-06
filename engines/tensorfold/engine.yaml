@@ -7,18 +7,18 @@ description: >-
   (including NVIDIA's FP4-Local checkpoint) on one GB10, or as two
   tensor-parallel ranks across two.
 image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/tensorfold
-version: 0.1.0
+version: 0.2.0
 arch: [linux/arm64]
 gpu_arch: ["12.1a"]
 
 sources:
   runtime: {image: nvidia/cuda:13.0.3-runtime-ubuntu24.04}
-  # The release, not a branch: v1.3.3's native archive, whose sha256 is
+  # The release, not a branch: v1.3.10's native archive, whose sha256 is
   # pinned under build_args below. Upstream publishes no container image,
   # which is why this repo builds one around the archive.
   tensorfold:
     repo: https://github.com/ashhart/TensorFold
-    ref: v1.3.3
+    ref: v1.3.10
   # Tensor-parallel ranks refuse NCCL older than 2.30.0 before rank setup
   # (CHANGELOG 1.1.2, #1060). NVIDIA's cu13 wheel, unpacked; see the
   # Dockerfile. Named `nccl_wheel` so its build arg is NCCL_WHEEL_VERSION:
@@ -26,7 +26,7 @@ sources:
   nccl_wheel: {version: "2.32.6"}
 
 build_args:
-  TENSORFOLD_SHA256: 95e4388aba4af1f41a4f50265fd19f7636fa34007f8392a8723d8b2e1612491c
+  TENSORFOLD_SHA256: 7273f32282456f31ae7fc0c5300dde14aedb1c15b28137a98084ad698f77bb1f
 
 runtime:
   workdir: /workspace
