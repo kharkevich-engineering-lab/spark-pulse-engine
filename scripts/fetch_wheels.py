@@ -7,6 +7,15 @@ engine.yaml:
     flashinfer: {release: eugr/spark-vllm-docker@prebuilt-flashinfer-current}
     vllm:       {release: eugr/spark-vllm-docker@prebuilt-vllm-current}
 
+A release tag such as `prebuilt-vllm-current` moves: its assets are replaced
+in place. An entry may therefore pin what it expects,
+    vllm:
+      release: eugr/spark-vllm-docker@prebuilt-vllm-current
+      assets: {<wheel file name>: sha256:<digest>}
+and the fetch then fails, before downloading anything, when the release no
+longer holds exactly those wheels -- instead of building a different engine
+under the same version.
+
 Each entry is fetched into <out>/<entry>/ with every *.whl asset of that
 GitHub release, plus provenance the Dockerfile's runner stage reads:
   .<entry>-commit   git sha parsed from the wheel version (g<sha>) or "prebuilt"
@@ -56,6 +65,23 @@ def key_for(rel: dict) -> str:
     return f'{rel["tag_name"]}-{h.hexdigest()[:16]}'
 
 
+def check_pin(name: str, spec: dict, rel: dict) -> None:
+    """Fail when a pinned entry's release no longer holds the pinned wheels."""
+    want = spec.get("assets")
+    if not want:
+        return
+    have = {a["name"]: a.get("digest") for a in rel["assets"] if a["name"].endswith(".whl")}
+    # GitHub reports no digest for assets uploaded before mid-2025; the name
+    # still pins those, and download() checks the bytes against the pin.
+    moved = sorted(set(want) ^ set(have)) + sorted(n for n in set(want) & set(have) if have[n] and have[n] != want[n])
+    if moved:
+        raise SystemExit(
+            f"wheels.{name}: {spec['release']} no longer matches the pinned assets "
+            f"({', '.join(moved)}). The release moved; taking it is an engine update: "
+            "change the pin and the engine version in a pull request of its own."
+        )
+
+
 def download(url: str, dest: pathlib.Path) -> str:
     req = urllib.request.Request(url, headers={"Accept": "application/octet-stream"})
     tok = os.environ.get("GITHUB_TOKEN")
@@ -85,7 +111,9 @@ def main() -> int:
 
     if ns.keys:
         for name, spec in entries.items():
-            print(f"{name}={key_for(release(spec['release']))}")
+            rel = release(spec["release"])
+            check_pin(name, spec, rel)
+            print(f"{name}={key_for(rel)}")
         return 0
 
     if not ns.out:
@@ -93,6 +121,7 @@ def main() -> int:
 
     for name, spec in entries.items():
         rel = release(spec["release"])
+        check_pin(name, spec, rel)
         dest = ns.out / name
         dest.mkdir(parents=True, exist_ok=True)
         manifest = {"release": spec["release"], "tag": rel["tag_name"], "published_at": rel["published_at"], "assets": []}
@@ -103,7 +132,7 @@ def main() -> int:
             target = dest / asset["name"]
             print(f"downloading {asset['name']} ({asset['size'] // 1048576} MB)")
             digest = download(asset["browser_download_url"], target)
-            expected = asset.get("digest")
+            expected = (spec.get("assets") or {}).get(asset["name"]) or asset.get("digest")
             if expected and expected != digest:
                 raise SystemExit(f"digest mismatch for {asset['name']}: {expected} != {digest}")
             manifest["assets"].append({"name": asset["name"], "size": asset["size"], "digest": digest})

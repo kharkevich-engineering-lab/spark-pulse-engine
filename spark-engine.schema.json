@@ -356,6 +356,12 @@
           "release": {
             "type": "string",
             "description": "owner/repo@tag of a GitHub release holding *.whl assets"
+          },
+          "assets": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "description": "Pin for a release whose assets are replaced in place: wheel file name -> sha256 digest. The fetch fails when the release holds anything else."
           }
         }
       },

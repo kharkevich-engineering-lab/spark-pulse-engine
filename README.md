@@ -143,7 +143,11 @@ into FlashInfer wheels, vLLM wheel, and runner image jobs.
   `prebuilt-vllm-current` and `prebuilt-flashinfer-current`, built from vLLM
   main with the same patch queue and torch pin) and the runner stage installs
   them. A full run takes well under an hour. The wheel's embedded commit and
-  the release manifest land in `/workspace/build-metadata.yaml`.
+  the release manifest land in `/workspace/build-metadata.yaml`. Those release
+  tags move (the wheels are replaced in place), so each entry pins the wheels
+  it expects under `assets` (file name and sha256), and the fetch fails when
+  the release holds anything else. Taking newer wheels means new pins and a
+  new `version`.
 - `source` (`engines/vllm-b12x`): the Dockerfile clones the pinned refs and
   compiles. Multi-hour on a hosted runner; wheels are cached by pinned ref plus
   a hash of the Dockerfile and patch queue, so bumping only metadata rebuilds
