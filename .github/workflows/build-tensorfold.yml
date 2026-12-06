@@ -3,23 +3,37 @@ name: build-tensorfold
 # TensorFold is the cheapest image here to build: nothing is compiled. The
 # Dockerfile fetches the pinned release archive, checks its sha256, and adds
 # the NCCL and verbs libraries the archive leaves to the host. Minutes, not
-# hours, so one job and a short timeout.
+# hours, so one job per variant and a short timeout.
+#
+# Every variant builds from engines/tensorfold/Dockerfile and differs only in
+# its engine.yaml (the release and its checksum). A push builds the variants
+# its own changes reach: the Dockerfile and build_args.py reach all of them, a
+# variant's engine.yaml reaches that variant alone. Rebuilding one that did
+# not change would publish the same engine under a new digest and make every
+# node pull it again, which is also why a change to this file alone builds
+# nothing: it changes how an image is built, not what is in it. Run it by
+# hand after such a change if the images should be rebuilt.
 
 on:
   push:
     branches: [main]
     paths:
       - "engines/tensorfold/**"
+      - "engines/tensorfold-v1-3-10/**"
       - ".github/workflows/build-tensorfold.yml"
       - "scripts/build_args.py"
   # A PR that changes the build builds it without pushing.
   pull_request:
     paths:
       - "engines/tensorfold/**"
+      - "engines/tensorfold-v1-3-10/**"
       - ".github/workflows/build-tensorfold.yml"
       - "scripts/build_args.py"
   workflow_dispatch:
     inputs:
+      variants:
+        description: "Space-separated engine dirs to build"
+        default: "engines/tensorfold engines/tensorfold-v1-3-10"
       push:
         description: "Push to ghcr.io"
         type: boolean
@@ -33,7 +47,52 @@ permissions:
   packages: write
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+      any: ${{ steps.m.outputs.any }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - id: m
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          WANT: ${{ github.event.inputs.variants }}
+        run: |
+          set -eu
+          ALL="engines/tensorfold engines/tensorfold-v1-3-10"
+          if [ "$EVENT" = push ]; then
+            if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+               || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              CHANGED=$(git ls-files)
+            else
+              CHANGED=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+            fi
+            echo "changed files:"; echo "$CHANGED" | sed 's/^/  /'
+            SHARED=$(echo "$CHANGED" | grep -E '^(engines/tensorfold/Dockerfile|scripts/build_args\.py)$' || true)
+            OUT=""
+            for d in $ALL; do
+              if [ -n "$SHARED" ] || echo "$CHANGED" | grep -q "^$d/"; then OUT="$OUT $d"; fi
+            done
+          else
+            # A pull request builds every variant without pushing; a manual
+            # run builds what it was asked for.
+            OUT="${WANT:-$ALL}"
+          fi
+          ITEMS=$(for d in $OUT; do printf '{"dir":"%s"},' "$d"; done)
+          echo "matrix={\"include\":[${ITEMS%,}]}" >> "$GITHUB_OUTPUT"
+          [ -n "$ITEMS" ] && echo "any=true" >> "$GITHUB_OUTPUT" || echo "any=false" >> "$GITHUB_OUTPUT"
+          cat "$GITHUB_OUTPUT"
+
   image:
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     steps:
@@ -53,7 +112,7 @@ jobs:
         id: build
         run: |
           set -eu
-          Y=engines/tensorfold/engine.yaml
+          Y=${{ matrix.dir }}/engine.yaml
           IMAGE=$(python3 scripts/build_args.py $Y --get image)
           VERSION=$(python3 scripts/build_args.py $Y --get version)
           NAME=$(python3 scripts/build_args.py $Y --get name)
