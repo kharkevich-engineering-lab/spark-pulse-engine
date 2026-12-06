@@ -1,0 +1,83 @@
+schema_version: "1"
+engine: vllm
+variant: gigachat4
+description: >-
+  This repository's vLLM image plus the open vLLM pull request that adds
+  GigaChat4 (model class, MTP drafter, renderer, tool and reasoning parsers).
+  For GigaChat4-37B-A4B until a vLLM release carries the model; remove the
+  variant then.
+# The patch is vllm-project/vllm#69762 at c0c9083, which is open: it has not
+# been reviewed to the end or merged, and may still change. See NOTICE and the
+# Dockerfile for what is applied and how the build checks it.
+image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm-gigachat4
+version: 0.1.0
+# The base image is multi-platform; the patch has been run on arm64 only.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+
+sources:
+  # `vllm:0.4.0` as published on 2026-12-06: the multi-platform index, of
+  # which the build takes the arm64 half (vLLM 0.35.0rc1.dev249+gf28af7259).
+  # Pinned because the patch is checked against exactly this package; a new
+  # base is a new pin here, a new `version`, and a build that says whether the
+  # patch still applies.
+  vllm:
+    image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm@sha256:2fc9cd7ec8a5445b855459685658f9ce9f5845143dd00198590e9207f39e5bf2
+
+# The runtime contract of `vllm/default`, which this image is underneath.
+runtime:
+  python: "3.12"
+  workdir: /workspace/vllm
+  site_packages: /usr/local/lib/python3.12/dist-packages
+  serve: vllm serve
+  model_arg: positional
+  readiness: /v1/models
+  models_endpoint: /v1/models
+  metrics: /metrics
+  ports: {api: 8000, rendezvous: 29501}
+  cache_mounts: [~/.cache/huggingface, ~/.cache/vllm, ~/.cache/flashinfer, ~/.triton, ~/.tilelang]
+  env:
+    PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
+    NCCL_IGNORE_CPU_AFFINITY: "1"
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    ulimits: {nofile: "1048576:1048576"}
+    keepalive: sleep infinity
+  multi_node:
+    style: torchrun
+  param_flags:
+    port: --port
+    host: --host
+    tensor_parallel: --tensor-parallel-size
+    pipeline_parallel: --pipeline-parallel-size
+    gpu_memory_utilization: --gpu-memory-utilization
+    max_model_len: --max-model-len
+    max_num_batched_tokens: --max-num-batched-tokens
+    max_num_seqs: --max-num-seqs
+
+# A mesh was not tried.
+capabilities: {mods: true, pr_mods: true, solo: true, cluster: true, mesh: false}
+# All four runs used a build of this patch made on the nodes, not the image
+# published from here. The speed figures are from the build over the previous
+# `vllm` image, measured the morning of 2026-12-05; the build over `vllm:0.4.0`
+# (the same wheel as the pin above) started all four configurations to ready
+# that evening, and speed was not measured again.
+verified:
+  - {nodes: 1, tp: 1, model: primitive-ai/GigaChat4-37B-A4B-NVFP4, date: "2026-12-05",
+     notes: "GB10, a local build of this patch over this repository's vLLM
+     image; 39 to 42 tok/s single stream on long answers and 56 on code at a
+     131,072-token window, text only. Run with --trust-remote-code
+     --kv-cache-memory-bytes 16G --tool-call-parser gigachat4
+     --reasoning-parser gigachat4 and MTP speculative decoding (3 tokens)."}
+  - {nodes: 2, tp: 2, model: primitive-ai/GigaChat4-37B-A4B-NVFP4, date: "2026-12-05",
+     notes: "Two GB10 over the ConnectX link, same flags; 56 to 60 tok/s
+     single stream on long answers and 70 on code."}
+  - {nodes: 1, tp: 1, model: orcarouter/GigaChat4-37B-A4B-abliterated, date: "2026-12-05",
+     notes: "BF16 weights, about 72.5 GiB; same flags without
+     --trust-remote-code; 28 to 30 tok/s single stream on long answers and 41
+     on code."}
+  - {nodes: 2, tp: 2, model: orcarouter/GigaChat4-37B-A4B-abliterated, date: "2026-12-05",
+     notes: "Two GB10; 44 to 45 tok/s single stream on long answers and 65 on
+     code."}
