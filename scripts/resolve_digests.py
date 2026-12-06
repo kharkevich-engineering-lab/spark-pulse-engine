@@ -14,7 +14,8 @@ the registry serves, or reports it absent.
 Usage:
   resolve_digests.py [--out digests.json] [--engines engines]
 Auth: anonymous by default (public packages). Set GITHUB_TOKEN — or pass
---username/--password — for a private one.
+--username/--password — for a private one. The credential is a GitHub one, so
+it is offered to ghcr.io only; every other registry is asked anonymously.
 """
 from __future__ import annotations
 
@@ -49,6 +50,14 @@ ACCEPT = ", ".join(
 #: ``docker.io`` is a name, not a registry API host. Everything else that has
 #: ever appeared in an engine.yaml answers on its own hostname.
 API_HOST = {"docker.io": "registry-1.docker.io", "index.docker.io": "registry-1.docker.io"}
+
+#: The only registry the GitHub credential belongs to. Offered anywhere else it
+#: is both a leak and a failure: Docker Hub and nvcr.io answer a Basic login
+#: they do not know with 401, where the same request without one gets a pull
+#: token -- so in CI, where GITHUB_TOKEN is always set, every engine hosted
+#: outside ghcr.io resolved to "not published" and the index marked it
+#: unavailable.
+CREDENTIAL_HOSTS = {"ghcr.io"}
 
 
 def split_ref(image: str) -> tuple[str, str]:
@@ -97,9 +106,11 @@ def bearer(challenge: dict[str, str], username: str, password: str) -> str:
         # A repository that does not exist and a private one we may not read
         # both answer this way. Either means "no digest to record", but only
         # the second is a misconfiguration, so say which case this could be.
-        how = "with credentials" if password else "anonymously"
+        if password:
+            # A credential the registry rejects must not hide a public image.
+            return bearer(challenge, "", "")
         print(
-            f"warning: no pull token from {realm} {how} ({exc}); "
+            f"warning: no pull token from {realm} anonymously ({exc}); "
             "treating it as unpublished",
             file=sys.stderr,
         )
@@ -128,6 +139,8 @@ def digest_of(image: str, tag: str, username: str, password: str) -> str:
             raise
         challenge = parse_challenge(exc.headers.get("WWW-Authenticate") or "")
 
+    if host not in CREDENTIAL_HOSTS:
+        username = password = ""
     token = bearer(challenge, username, password)
     if not token:
         return ""
