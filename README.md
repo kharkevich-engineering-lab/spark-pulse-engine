@@ -41,6 +41,7 @@ index and pulls by digest.
 | `engines/llama-cpp` | `.../spark-pulse-engine/llama-cpp` | llama.cpp's `llama-server`, built from source with CUDA 13 kernels for `sm_121` only |
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
 | `engines/tensorfold` | `.../spark-pulse-engine/tensorfold` | [TensorFold](https://github.com/ashhart/TensorFold)'s `tensorfold-native`, from its pinned Linux aarch64 release archive plus NCCL and verbs; one GB10 or two tensor-parallel ranks |
+| `engines/tensorfold-v1-3-10` | `.../spark-pulse-engine/tensorfold-v1-3-10` | The same build at TensorFold 1.3.10, for Nemotron 3.5 Super VL and GLM-5.3 Flash; Qwen3.8 Flash Next does not load on it, so it is a variant beside the default rather than its next version. Two nodes need a shared rank key file |
 | `engines/trtllm` | `nvcr.io/nvidia/tensorrt-llm/release` | TensorRT-LLM, NVIDIA's own DGX Spark release image (external) |
 | `engines/modular-max` | `docker.io/modular/max-nvidia-full` | Modular MAX, `max serve` (external) |
 | `engines/atlas` | `docker.io/azeezish/atlas-gb10` | Atlas, a pure-Rust server, from the image its quick-start publishes (external) |
@@ -52,7 +53,8 @@ Index: `ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/index:latest`
 
 ```
 engines/<name>/Dockerfile      build definition (vllm-b12x reuses engines/vllm,
-                               llama-cpp-prism reuses engines/llama-cpp)
+                               llama-cpp-prism reuses engines/llama-cpp,
+                               tensorfold-v1-3-10 reuses engines/tensorfold)
 engines/<name>/engine.yaml     pinned sources, runtime contract, capabilities, hardware evidence
 engines/vllm/patches/          patch queue applied to the pinned vLLM ref (see NOTICE)
 spark-engine.schema.json       schema for engine.yaml
