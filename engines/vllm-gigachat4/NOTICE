@@ -1,0 +1,7 @@
+vllm-pr-69762-c0c9083.diff is the diff of vLLM pull request #69762,
+"[Feature] Add GigaChat4 support" (https://github.com/vllm-project/vllm/pull/69762),
+at its head commit c0c90837262bf3059b3d7b20bf120ffbe197a785, unmodified. vLLM
+is licensed under the Apache License 2.0; the change is its authors'.
+
+The pull request is open. Remove this variant when a vLLM that carries
+GigaChat4 reaches `engines/vllm`.
