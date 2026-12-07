@@ -4,10 +4,13 @@
 #
 #   scripts/smoke-test.sh engines/vllm  [IMAGE_REF] [MODEL]
 #   scripts/smoke-test.sh engines/sglang [IMAGE_REF] [MODEL]
+#   scripts/smoke-test.sh engines/vllm-omni [IMAGE_REF] [MODEL]
 #
 # Starts an idle container the way Spark Pulse does, execs the engine's serve
 # command with a small model, waits for the readiness endpoint, hits
-# /v1/models and one chat completion, then tears down.
+# /v1/models and one request of the kind the engine serves (a chat completion,
+# or one picture for an engine whose `capabilities.serves` says image), then
+# tears down.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TOOL="${CONTAINER_TOOL:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}"
@@ -15,11 +18,20 @@ TOOL="${CONTAINER_TOOL:-$(command -v docker >/dev/null 2>&1 && echo docker || ec
 ENGINE_DIR="${1:?engine dir}"
 YAML="$ENGINE_DIR/engine.yaml"
 IMAGE="${2:-$(python3 scripts/build_args.py "$YAML" --get tag)}"
-MODEL="${3:-Qwen/Qwen2.5-0.5B-Instruct}"
 NAME="spark-pulse-smoke-$$"
 TIMEOUT="${TIMEOUT:-900}"
 
 py() { python3 -c "import yaml,sys; e=yaml.safe_load(open('$YAML')); print($1)"; }
+# What the engine is launched for. Unsaid is chat, as Spark Pulse reads it,
+# and it decides both the default model and the request sent at the end: a
+# chat completion against a diffusion server is a 404, not a smoke test.
+SERVES=$(py '" ".join(e.get("capabilities",{}).get("serves") or ["chat"])')
+case " $SERVES " in
+  *" chat "*) KIND=chat;  DEFAULT_MODEL=Qwen/Qwen2.5-0.5B-Instruct ;;
+  *" image "*) KIND=image; DEFAULT_MODEL=black-forest-labs/FLUX.2-klein-4B ;;
+  *) KIND=none; DEFAULT_MODEL= ;;
+esac
+MODEL="${3:-${DEFAULT_MODEL:?this engine serves $SERVES: name a model}}"
 SERVE=$(py 'e["runtime"]["serve"]')
 MODEL_ARG=$(py 'e["runtime"].get("model_arg","positional")')
 READY=$(py 'e["runtime"]["readiness"]')
@@ -35,6 +47,8 @@ PORT_FLAG=$(py 'e["runtime"].get("param_flags",{}).get("port","--port")')
 # interface itself and refuses `--host` outright. Defaulting to "--host" here
 # invented a flag and failed the launch before the engine was tested at all.
 HOST_FLAG=$(py 'e["runtime"].get("param_flags",{}).get("host","")')
+# Fixed args the spec wants after the model (`vllm serve <model> --omni`).
+SPEC_ARGS=$(py '" ".join(e["runtime"].get("extra_args",[]))')
 
 RUN=("$TOOL" run -d --rm --name "$NAME" --gpus all --network host --ipc=host --entrypoint= \
      -v "${HF_HOME:-$HOME/.cache/huggingface}:/root/.cache/huggingface")
@@ -60,7 +74,7 @@ echo "== starting idle container from $IMAGE"
 
 if [ "$MODEL_ARG" = positional ]; then CMD="$SERVE $MODEL"; else CMD="$SERVE $MODEL_ARG $MODEL"; fi
 [ -n "$HOST_FLAG" ] && CMD="$CMD $HOST_FLAG 0.0.0.0"
-CMD="$CMD $PORT_FLAG $PORT ${EXTRA_ARGS:-}"
+CMD="$CMD $PORT_FLAG $PORT $SPEC_ARGS ${EXTRA_ARGS:-}"
 echo "== exec: $CMD"
 "$TOOL" exec -d "$NAME" bash -c "$CMD >> /proc/1/fd/1 2>&1"
 
@@ -74,8 +88,24 @@ curl -fsS "http://127.0.0.1:$PORT$READY" >/dev/null || { echo "timeout"; "$TOOL"
 
 echo "== /v1/models"
 curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -m json.tool | head -20
-echo "== chat completion"
-curl -fsS "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
-  -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hi in three words.\"}],\"max_tokens\":16}" \
-  | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["choices"][0]["message"]["content"])'
+case "$KIND" in
+chat)
+  echo "== chat completion"
+  curl -fsS "http://127.0.0.1:$PORT/v1/chat/completions" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"Say hi in three words.\"}],\"max_tokens\":16}" \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin); print(r["choices"][0]["message"]["content"])'
+  ;;
+image)
+  # The name the server answers to, as it lists it, rather than a guess at
+  # what it calls a model nobody named.
+  SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
+  echo "== image generation ($SERVED)"
+  curl -fsS "http://127.0.0.1:$PORT/v1/images/generations" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$SERVED\",\"prompt\":\"A red fox on a wooden bench in the snow\",\"size\":\"1024x1024\",\"response_format\":\"b64_json\"}" \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin); print(len(r["data"][0]["b64_json"]), "base64 characters of picture")'
+  ;;
+*)
+  echo "== no request sent: this script has none for an engine that serves $SERVES"
+  ;;
+esac
 echo "== PASS $IMAGE"
