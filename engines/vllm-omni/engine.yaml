@@ -85,3 +85,18 @@ verified:
   - {nodes: 1, model: Qwen/Qwen-Image-2512, date: "2026-12-07",
      notes: "Same node and image; ready in 156 s, 1024x1024 in 22 to 25 s warm
      at 20 steps, about 60 GB."}
+  - {nodes: 1, model: black-forest-labs/FLUX.1-dev, date: "2026-12-07",
+     notes: "Same node and image; ready in 35 s, 1024x1024 in 22 to 25 s warm
+     at 20 steps, about 37 GB. The picture is degraded unless the request
+     carries guidance_scale; with 3.5 it is correct."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-klein-9B, date: "2026-12-07",
+     notes: "Same node and image; ready in 112 s, 1024x1024 in 4.3 s warm at 4
+     steps, about 38 GB; an edit at the server's default steps in 102 s."}
+  - {nodes: 1, model: black-forest-labs/flux-3-image-klein, date: "2026-12-07",
+     notes: "Same node and image; ready in 89 s, 1024x1024 in 8.5 s warm at the
+     default steps, about 21.8 GB; an edit in 21.3 s. The prompt upsampler the
+     model card names is not loaded."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-dev, date: "2026-12-07",
+     notes: "Same node and image, BF16; ready in about 6 minutes, 1024x1024 in
+     74 s warm at 20 steps, 111.6 GB of GPU memory with about 4 GB left on the
+     node; an edit at the default steps in 351 s."}

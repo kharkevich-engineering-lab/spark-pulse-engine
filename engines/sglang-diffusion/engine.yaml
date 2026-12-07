@@ -84,3 +84,26 @@ verified:
   - {nodes: 1, model: Qwen/Qwen-Image-2512, date: "2026-12-07",
      notes: "Same node and image; ready in 140 s, 1024x1024 in 44 to 48 s warm
      at 20 steps, about 42 GB."}
+  - {nodes: 1, model: black-forest-labs/FLUX.1-dev, date: "2026-12-07",
+     notes: "Same node and image; ready in 102 s, 1024x1024 in 22 to 25 s warm
+     at 20 steps (57 to 60 s at the default steps), about 24 GB.
+     /v1/images/edits answers 400."}
+  - {nodes: 1, model: nvidia/Qwen-Image-NVFP4, date: "2026-12-07",
+     notes: "Same node and image, NVFP4 weights; ready in 108 s, 1024x1024 in
+     32 s warm at 20 steps, about 17.5 GB."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-klein-9B, date: "2026-12-07",
+     notes: "Same node and image; ready in 109 s, 1024x1024 in 4.0 s warm at
+     the model's 4 steps, about 20 GB; an edit in 11.5 s."}
+  - {nodes: 1, model: black-forest-labs/flux-3-image-klein, date: "2026-12-07",
+     notes: "Same node and image; ready in 79 s, 1024x1024 in 9.4 s warm at the
+     default steps, about 12.9 GB; an edit in 22.5 s. The prompt upsampler the
+     model card names is not loaded."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-dev-NVFP4, date: "2026-12-07",
+     notes: "Same node and image, NVFP4 weights; ready in 168 s, 1024x1024 in
+     45 s warm at 20 steps, 27 GB of GPU memory and about 76 GB in use on the
+     node; one edit at the default steps in 247 s, with stray digits under
+     the new text."}
+# Not under `verified`, because it did not run: black-forest-labs/FLUX.2-dev
+# in BF16 (106 GB of weights) does not fit on one GB10 with this image. Two
+# attempts on 2026-12-07, the second with --performance-mode memory, both ran
+# the node down to 3 GiB available while loading and were stopped there.
