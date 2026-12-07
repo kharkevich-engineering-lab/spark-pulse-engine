@@ -39,6 +39,8 @@ index and pulls by digest.
 | `engines/vllm-qwen4` | `docker.io/vllm/vllm-openai` (tag `qwen4`) | vLLM with the Qwen4 MoE model class, the vLLM project's own image for it (external) |
 | `engines/vllm-gigachat4` | `.../spark-pulse-engine/vllm-gigachat4` | The `vllm` image plus the open vLLM pull request [#69762](https://github.com/vllm-project/vllm/pull/69762) that adds GigaChat4, applied to the installed package; to be removed when a vLLM release carries the model |
 | `engines/sglang` | `.../spark-pulse-engine/sglang` | SGLang, wrapping the upstream cu130 image |
+| `engines/sglang-diffusion` | `docker.io/lmsysorg/sglang` (tag `v1.0.0-cu130`) | SGLang Diffusion, the SGLang project's own image; serves image models through the OpenAI images API (external) |
+| `engines/vllm-omni` | `docker.io/vllm/vllm-omni` | vLLM-Omni, the vLLM project's own image; serves image models through the OpenAI images API (external) |
 | `engines/llama-cpp` | `.../spark-pulse-engine/llama-cpp` | llama.cpp's `llama-server`, built from source with CUDA 13 kernels for `sm_121` only |
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
 | `engines/tensorfold` | `.../spark-pulse-engine/tensorfold` | [TensorFold](https://github.com/ashhart/TensorFold)'s `tensorfold-native`, from its pinned Linux aarch64 release archive plus NCCL and verbs; one GB10 or two tensor-parallel ranks |
@@ -71,7 +73,7 @@ scripts/resolve_digests.py     ask each registry what is actually published
 ## Engines we build, and engines we point at
 
 Most engine directories here hold a Dockerfile: we build the image, push it to
-our own registry, and the index pins it by digest. Four do not. `build:
+our own registry, and the index pins it by digest. Six do not. `build:
 {external: true}` says this repo builds nothing for that engine — the image is
 somebody else's, it is pulled as it is, and the `engine.yaml` is only the
 runtime contract plus a record of what it points at.
