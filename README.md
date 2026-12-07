@@ -191,6 +191,10 @@ available as a self-hosted runner, the smoke test can gate the `latest` tag.
 
 ## Bumping vLLM
 
+How engines should be updated in general, what an update has to show and how
+it is checked on a Spark, is proposed in
+[docs/updating-engines.md](docs/updating-engines.md).
+
 1. Change `sources.vllm.ref` (and `flashinfer`, `nccl` as needed) in `engines/vllm/engine.yaml`, bump `version`.
 2. Run `scripts/validate.py --strict`. Branch names are rejected; use a SHA or tag.
 3. Build. Every script in `patches/` inspects the source and skips itself when the fix is upstream; a script that fails means the source shape changed and the patch needs attention or removal.
