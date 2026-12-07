@@ -270,6 +270,14 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "extra_args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Fixed args for every launch, rendered after the model and the mapped params and before the recipe's own args. For a server that wants its model first, so a flag it always needs cannot sit in `serve` (`vllm serve <model> --omni`). Read by the spec-driven renderer, which is the one an engine with no class of its own gets; Spark Pulse before the field ignores it."
         }
       }
     },
@@ -291,6 +299,22 @@
         },
         "mesh": {
           "type": "boolean"
+        },
+        "serves": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "chat",
+              "embedding",
+              "image",
+              "video",
+              "speech"
+            ]
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "The kinds of workload this image is launched for, in the vocabulary of a recipe's `serves`. Listed, it is exactly what the engine claims, in place of what its renderer claims; absent, the renderer decides (chat, and embedding for vLLM), as for every spec written before the field. A kind is claimed once it has been launched from this image, and `verified` is where that run is recorded."
         }
       }
     },

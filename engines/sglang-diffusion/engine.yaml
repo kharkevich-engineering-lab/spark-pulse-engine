@@ -1,0 +1,110 @@
+schema_version: "1"
+engine: sglang-diffusion
+variant: default
+description: >-
+  SGLang Diffusion, the image side of SGLang 1.0, from the cu130 image the
+  SGLang project publishes. Serves one image model, a Hugging Face repository
+  in diffusers layout, through the OpenAI images API.
+# Built by the SGLang project, not here: `build.external` below. It is the
+# same upstream image family `engines/sglang` wraps, at a release that carries
+# the diffusion runtime.
+#
+# Its own engine name rather than a variant of `sglang`, and that is the
+# point: a `sglang/diffusion` variant would be rendered as SGLang's language
+# server, with --tp, --mem-fraction-static and the rendezvous flags on every
+# launch. Under a name Spark Pulse has no class for, the launch is this file
+# and nothing else.
+image: docker.io/lmsysorg/sglang
+tag: v1.0.0-cu130
+version: 0.1.0
+# The tag is a multi-platform index and carries linux/amd64 too. Only the
+# arm64 half has been run, so only that is declared.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+build: {external: true}
+
+sources:
+  sglang:
+    image: docker.io/lmsysorg/sglang@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+
+runtime:
+  # Where the engine is started, and it matters: the server writes `outputs/`
+  # and `inputs/` relative to where it was started, Spark Pulse runs the
+  # engine as the operator rather than as root, and from the image's own
+  # directory that is "PermissionError: [Errno 13] Permission denied:
+  # 'outputs/'" on the first request. Spark Pulse starts an engine it renders
+  # from the spec alone in this directory. A Spark Pulse from before it did
+  # starts it in the image's directory, and the first request fails as above.
+  workdir: /tmp
+  # `--enable-metrics`: without it /metrics is not served at all.
+  serve: sglang serve --enable-metrics
+  model_arg: --model-path
+  readiness: /health
+  models_endpoint: /v1/models
+  # Served, in Prometheus format, under `sglang:diffusion_*` names. Spark
+  # Pulse reads requests running, queued and finished from them.
+  metrics: /metrics
+  ports: {api: 8000}
+  cache_mounts: [~/.cache/huggingface]
+  env:
+    # The control plane decides where the model bytes come from: a deploy is
+    # refused until the repository is in the catalogue, so the engine never
+    # has to reach the hub, and must not quietly fetch a second copy.
+    HF_HUB_OFFLINE: "1"
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    keepalive: sleep infinity
+  multi_node:
+    style: none
+  # Host and port, and nothing else. A diffusion server has no context window,
+  # no KV cache and no memory fraction to hand it, so no LLM param is mapped
+  # and none is rendered, whatever a deploy sends. With no fraction mapped the
+  # run makes no memory claim up front; Spark Pulse measures what it holds.
+  param_flags:
+    port: --port
+    host: --host
+
+# `serves` is what lets a recipe with `serves: image` run here; without it
+# Spark Pulse takes an engine it has no class for to serve chat. Image alone:
+# this entry has launched no language model, and video, which the server also
+# does, has not been tried. One node: nothing spans two.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image]}
+verified:
+  - {nodes: 1, model: black-forest-labs/FLUX.2-klein-4B, date: "2026-12-07",
+     notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry
+     (the start in /tmp then written into serve as `cd /tmp &&`), image digest
+     02dea624; ready in 60 s, 1024x1024 in 2.1 s warm at the
+     model's 4 steps, about 9.4 GB of GPU memory; /v1/images/generations
+     answered, /v1/images/edits in about 5 s."}
+  - {nodes: 1, model: Tongyi-MAI/Z-Image-Turbo, date: "2026-12-07",
+     notes: "Same node and image; ready in 56 s, 1024x1024 in 6.4 s warm at the
+     default steps, about 13.6 GB. /v1/images/edits answers 400 for a model
+     that does not edit."}
+  - {nodes: 1, model: Qwen/Qwen-Image-2512, date: "2026-12-07",
+     notes: "Same node and image; ready in 140 s, 1024x1024 in 44 to 48 s warm
+     at 20 steps, about 42 GB."}
+  - {nodes: 1, model: black-forest-labs/FLUX.1-dev, date: "2026-12-07",
+     notes: "Same node and image; ready in 102 s, 1024x1024 in 22 to 25 s warm
+     at 20 steps (57 to 60 s at the default steps), about 24 GB.
+     /v1/images/edits answers 400."}
+  - {nodes: 1, model: nvidia/Qwen-Image-NVFP4, date: "2026-12-07",
+     notes: "Same node and image, NVFP4 weights; ready in 108 s, 1024x1024 in
+     32 s warm at 20 steps, about 17.5 GB."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-klein-9B, date: "2026-12-07",
+     notes: "Same node and image; ready in 109 s, 1024x1024 in 4.0 s warm at
+     the model's 4 steps, about 20 GB; an edit in 11.5 s."}
+  - {nodes: 1, model: black-forest-labs/flux-3-image-klein, date: "2026-12-07",
+     notes: "Same node and image; ready in 79 s, 1024x1024 in 9.4 s warm at the
+     default steps, about 12.9 GB; an edit in 22.5 s. The prompt upsampler the
+     model card names is not loaded."}
+  - {nodes: 1, model: black-forest-labs/FLUX.2-dev-NVFP4, date: "2026-12-07",
+     notes: "Same node and image, NVFP4 weights; ready in 168 s, 1024x1024 in
+     45 s warm at 20 steps, 27 GB of GPU memory and about 76 GB in use on the
+     node; one edit at the default steps in 247 s, with stray digits under
+     the new text."}
+# Not under `verified`, because it did not run: black-forest-labs/FLUX.2-dev
+# in BF16 (106 GB of weights) does not fit on one GB10 with this image. Two
+# attempts on 2026-12-07, the second with --performance-mode memory, both ran
+# the node down to 3 GiB available while loading and were stopped there.
