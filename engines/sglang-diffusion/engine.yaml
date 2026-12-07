@@ -28,21 +28,21 @@ sources:
     image: docker.io/lmsysorg/sglang@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
 
 runtime:
-  workdir: /tmp
-  # Two things in front of the model. `cd /tmp`: the server writes `outputs/`
+  # Where the engine is started, and it matters: the server writes `outputs/`
   # and `inputs/` relative to where it was started, Spark Pulse runs the
   # engine as the operator rather than as root, and from the image's own
   # directory that is "PermissionError: [Errno 13] Permission denied:
-  # 'outputs/'" on the first request. `--enable-metrics`: without it /metrics
-  # is not served at all.
-  serve: cd /tmp && sglang serve --enable-metrics
+  # 'outputs/'" on the first request. Spark Pulse starts an engine it renders
+  # from the spec alone in this directory. A Spark Pulse from before it did
+  # starts it in the image's directory, and the first request fails as above.
+  workdir: /tmp
+  # `--enable-metrics`: without it /metrics is not served at all.
+  serve: sglang serve --enable-metrics
   model_arg: --model-path
   readiness: /health
   models_endpoint: /v1/models
-  # Served, in Prometheus format, under `sglang:diffusion_*` names that Spark
-  # Pulse has no map for. Declared anyway: the metrics panel then says the
-  # endpoint answered with nothing it knows how to read, which is true, where
-  # leaving it out would say the engine has no metrics endpoint, which is not.
+  # Served, in Prometheus format, under `sglang:diffusion_*` names. Spark
+  # Pulse reads requests running, queued and finished from them.
   metrics: /metrics
   ports: {api: 8000}
   cache_mounts: [~/.cache/huggingface]
@@ -73,8 +73,9 @@ runtime:
 capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image]}
 verified:
   - {nodes: 1, model: black-forest-labs/FLUX.2-klein-4B, date: "2026-12-07",
-     notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry,
-     image digest 02dea624; ready in 60 s, 1024x1024 in 2.1 s warm at the
+     notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry
+     (the start in /tmp then written into serve as `cd /tmp &&`), image digest
+     02dea624; ready in 60 s, 1024x1024 in 2.1 s warm at the
      model's 4 steps, about 9.4 GB of GPU memory; /v1/images/generations
      answered, /v1/images/edits in about 5 s."}
   - {nodes: 1, model: Tongyi-MAI/Z-Image-Turbo, date: "2026-12-07",

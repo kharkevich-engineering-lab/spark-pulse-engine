@@ -25,8 +25,9 @@ sources:
     image: docker.io/vllm/vllm-omni@sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791
 
 runtime:
-  # What the runs under `verified` used: it is in the image and writable by
-  # the user the engine runs as.
+  # In the image and writable by the user the engine runs as. Spark Pulse
+  # starts an engine it renders from the spec alone in this directory; the
+  # runs under `verified` were started in the image's own.
   workdir: /tmp
   serve: vllm serve
   model_arg: positional
@@ -39,10 +40,8 @@ runtime:
   extra_args: [--omni, --log-stats]
   readiness: /health
   models_endpoint: /v1/models
-  # Served, in Prometheus format, under `vllm_omni:` names that Spark Pulse
-  # has no map for. Declared anyway: the metrics panel then says the endpoint
-  # answered with nothing it knows how to read, which is true, where leaving
-  # it out would say the engine has no metrics endpoint, which is not.
+  # Served, in Prometheus format, under `vllm_omni:` names. Spark Pulse reads
+  # requests running, waiting and finished from them.
   metrics: /metrics
   ports: {api: 8000}
   cache_mounts: [~/.cache/huggingface]
