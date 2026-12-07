@@ -4,8 +4,10 @@
 Beyond the schema it checks that git sources are pinned to a full SHA or a
 tag (never a branch name) for the default branch build, that the Dockerfile
 referenced by `build` exists, that an engine built elsewhere (`build.external`)
-records the upstream image it points at, and that every file in a patch queue
-is at least well formed — a `*.patch` git can parse, a `*.py` that compiles.
+records the upstream image it points at, that an engine which claims what it
+serves (`capabilities.serves`) records the run the claim rests on under
+`verified`, and that every file in a patch queue is at least well formed — a
+`*.patch` git can parse, a `*.py` that compiles.
 
 That last check exists because it was missing. `flashinfer_cache.patch` had a
 hunk header claiming nine lines over a body of eight, so `git apply` ran off
@@ -120,6 +122,17 @@ def main(argv: list[str]) -> int:
                 # The patch queue lives with the Dockerfile, which a variant
                 # may share.
                 problems = check_patch_queue(dockerfile.parent)
+
+        # A kind is claimed once it has been launched, not once it has been
+        # read about: the claim makes Spark Pulse accept recipes of that kind
+        # for this image, so the spec has to carry the run it rests on.
+        claimed = (engine.get("capabilities") or {}).get("serves")
+        if claimed and not engine.get("verified"):
+            failed = True
+            print(
+                f"{path}: capabilities.serves claims {', '.join(claimed)} "
+                "with nothing under verified; record the run first"
+            )
 
         for key, src in (engine.get("sources") or {}).items():
             # An image source and a git source are different pins and a source

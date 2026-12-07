@@ -120,7 +120,23 @@ been published.
 is passed, readiness and metrics paths, ports, cache mounts, base env, the
 container profile (privileged or not, ipc, shm, devices, ulimits) and the
 multi-node style. `capabilities` says what the control plane may do with the
-image. `verified` records hardware evidence. `legacy_tags` maps v1 recipe
+image. `verified` records hardware evidence.
+
+Two fields are for an engine Spark Pulse has no class for, which it renders
+from the spec alone and takes to serve chat:
+
+- `capabilities.serves` lists the kinds of workload the image is launched
+  for, in the vocabulary of a recipe's `serves` (`chat`, `embedding`, `image`,
+  `video`, `speech`). Listed, it is exactly what the engine claims, in place
+  of what its renderer claims; absent, nothing changes. A kind is claimed
+  once it has been launched from the image, so `validate.py` refuses the
+  field on a spec with nothing under `verified`.
+- `runtime.extra_args` are fixed arguments rendered after the model and the
+  mapped params and before the recipe's own, for a server that wants its
+  model first: `vllm serve <model> --omni` cannot be written into `serve`.
+
+Both need a Spark Pulse that reads them; an older one ignores them, refuses
+an image recipe on every engine as it always did, and loses nothing. `legacy_tags` maps v1 recipe
 `container:` names such as `vllm-node` onto the image.
 
 ## Building
