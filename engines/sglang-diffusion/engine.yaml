@@ -2,9 +2,10 @@ schema_version: "1"
 engine: sglang-diffusion
 variant: default
 description: >-
-  SGLang Diffusion, the image side of SGLang 1.0, from the cu130 image the
-  SGLang project publishes. Serves one image model, a Hugging Face repository
-  in diffusers layout, through the OpenAI images API.
+  SGLang Diffusion, the image and video side of SGLang 1.0, from the cu130
+  image the SGLang project publishes. Serves one image or video model, a
+  Hugging Face repository in diffusers layout, through the OpenAI images API
+  or the asynchronous videos API.
 # Built by the SGLang project, not here: `build.external` below. It is the
 # same upstream image family `engines/sglang` wraps, at a release that carries
 # the diffusion runtime.
@@ -66,11 +67,26 @@ runtime:
     port: --port
     host: --host
 
-# `serves` is what lets a recipe with `serves: image` run here; without it
-# Spark Pulse takes an engine it has no class for to serve chat. Image alone:
-# this entry has launched no language model, and video, which the server also
-# does, has not been tried. One node: nothing spans two.
-capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image]}
+# `serves` is what lets a recipe with `serves: image` or `serves: video` run
+# here; without it Spark Pulse takes an engine it has no class for to serve
+# chat. Image and video, each after it was launched (the runs are under
+# `verified`); not chat: this entry has launched no language model. One node:
+# nothing spans two, and one generation across two nodes was not tried.
+#
+# What a client has to know about video, which no recipe can set for it:
+#   - It is three calls, not one. `POST /v1/videos` (a multipart form: `model`,
+#     `prompt`, `size`, `seconds`, optionally `num_inference_steps` and an
+#     `input_reference` file to start from a picture) answers a job with an
+#     `id` and `status: queued`. `GET /v1/videos/{id}` is polled until
+#     `status: completed`. `GET /v1/videos/{id}/content` is the mp4.
+#   - A clip takes minutes, and the job says nothing meanwhile but its status
+#     and a `progress` of 0; the step counter is only in the engine's log.
+#   - The server defaults to 24 fps and to its own step count; a recipe
+#     cannot change a request. `seconds` is an integer here.
+#   - Starting from a picture, the clip takes the picture's shape and `size`
+#     is ignored (960x928 from a 1024x1024 input).
+#   - Its count of finished requests includes its own warm-up.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image, video]}
 verified:
   - {nodes: 1, model: black-forest-labs/FLUX.2-klein-4B, date: "2026-12-07",
      notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry
@@ -104,6 +120,28 @@ verified:
      45 s warm at 20 steps, 27 GB of GPU memory and about 76 GB in use on the
      node; one edit at the default steps in 247 s, with stray digits under
      the new text."}
+  - {nodes: 1, model: Wan-AI/Wan2.2-TI2V-5B-Diffusers, date: "2026-12-08",
+     notes: "Video. GB10, Spark Pulse 2.8.0 with the image changes and this
+     spec claiming video as a local index entry, same image; ready in 101 s.
+     Text to video, 1280x704, 3 s (73 frames at 24 fps), the default 50 steps:
+     438 s for the first request, 34.3 GB of GPU memory at the peak and 12.8 GB
+     held after. Image to video: 524 s, 33.4 GB, and a 960x928 clip, sized
+     after the picture."}
+  - {nodes: 1, model: Wan-AI/Wan2.2-T2V-A14B-Diffusers, date: "2026-12-08",
+     notes: "Video, same node and image; ready in 248 s. Text to video,
+     832x480, 81 frames at 16 fps, 40 steps: 1739 s. 12.2 GB of GPU memory at
+     the peak and 4.1 GB held, because the weights stay in host memory: 85 to
+     94 GB of the node in use."}
+  - {nodes: 1, model: Wan-AI/Wan2.2-I2V-A14B-Diffusers, date: "2026-12-08",
+     notes: "Video, same node and image; ready in 331 s. Image to video,
+     832x480 asked, 81 frames at 16 fps, 40 steps: 1708 s and a 624x624 clip.
+     13.5 GB of GPU memory at the peak, 85 to 96 GB of the node in use."}
+  - {nodes: 1, model: Lightricks/LTX-2.5-Diffusers, date: "2026-12-08",
+     notes: "Video with sound, same node and image; ready in 292 s. Text to
+     video, 1280x704, 5 s (113 frames at 24 fps, AAC 48 kHz stereo): 78 s
+     first, 68 s warm, 48.0 GB of GPU memory at the peak and 44.4 GB held.
+     Image to video: 124 s. 10 s in 160 s (52.9 GB), 20 s in 403 s (61.8 GB).
+     Loaded from a download without transformer_full/ and the LoRA file."}
 # Not under `verified`, because it did not run: black-forest-labs/FLUX.2-dev
 # in BF16 (106 GB of weights) does not fit on one GB10 with this image. Two
 # attempts on 2026-12-07, the second with --performance-mode memory, both ran

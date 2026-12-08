@@ -3,8 +3,9 @@ engine: vllm-omni
 variant: default
 description: >-
   vLLM-Omni, the vLLM project's server for diffusion models, from the image the
-  project publishes. Serves one image model, a Hugging Face repository in
-  diffusers layout, through the OpenAI images API.
+  project publishes. Serves one image or video model, a Hugging Face
+  repository in diffusers layout, through the OpenAI images API or the
+  asynchronous videos API.
 # Built by the vLLM project, not here: `build.external` below.
 #
 # Its own engine name rather than a variant of `vllm`, and that is the point:
@@ -65,11 +66,32 @@ runtime:
     port: --port
     host: --host
 
-# `serves` is what lets a recipe with `serves: image` run here; without it
-# Spark Pulse takes an engine it has no class for to serve chat. Image alone:
-# no chat model has been launched from this image, and video, which the server
-# also does, has not been tried. One node: nothing spans two.
-capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image]}
+# `serves` is what lets a recipe with `serves: image` or `serves: video` run
+# here; without it Spark Pulse takes an engine it has no class for to serve
+# chat. Image and video, each after it was launched (the runs are under
+# `verified`); not chat: no chat model has been launched from this image. One
+# node: nothing spans two.
+#
+# What a client has to know about video, which no recipe can set for it:
+#   - It is three calls, not one. `POST /v1/videos` (a multipart form: `model`,
+#     `prompt`, `size`, `seconds`, optionally `num_inference_steps` and an
+#     `input_reference` file to start from a picture) answers a job with an
+#     `id` and `status: queued`. `GET /v1/videos/{id}` is polled until
+#     `status: completed`. `GET /v1/videos/{id}/content` is the mp4.
+#   - A clip takes minutes, and the job says nothing meanwhile but its status
+#     and a `progress` of 0; the step counter is only in the engine's log.
+#   - `seconds` means 24 frames a second, whatever the model was made for:
+#     `seconds=5` is 121 frames. On Wan2.2-T2V-A14B, whose own clip is 81
+#     frames at 16 fps, that was 51 minutes. `num_frames` and `fps` are
+#     fields of the form here too, but were not tried on this engine. A
+#     recipe cannot change a request.
+#   - Starting from a picture, `size` is kept and the picture is fitted to it.
+#   - Jobs sent together are accepted at once and run one after another: no
+#     gain and no extra memory. The server's "running" figure counts accepted
+#     jobs, so Spark Pulse shows 4 running while one is.
+#   - `generate_sound=true` was accepted and ignored on Wan2.2-TI2V-5B: the
+#     mp4 had no audio stream.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image, video]}
 verified:
   - {nodes: 1, model: black-forest-labs/FLUX.2-klein-4B, date: "2026-12-07",
      notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry
@@ -99,3 +121,24 @@ verified:
      notes: "Same node and image, BF16; ready in about 6 minutes, 1024x1024 in
      74 s warm at 20 steps, 111.6 GB of GPU memory with about 4 GB left on the
      node; an edit at the default steps in 351 s."}
+  - {nodes: 1, model: Wan-AI/Wan2.2-TI2V-5B-Diffusers, date: "2026-12-08",
+     notes: "Video. GB10, Spark Pulse 2.8.0 with the image changes and this
+     spec claiming video as a local index entry, same image; ready in 97 s.
+     Text to video, 1280x704, 3 s (73 frames at 24 fps), the default 50 steps:
+     336 s for the first request, 35.5 GB of GPU memory at the peak and
+     35.8 GB held after; 166 s at 20 steps, softer. Image to video: 320 s.
+     5 s (121 frames): 603 s. At 20 steps, 8 s in 597 s, 10 s in 839 s, and
+     20 s in 2602 s, soft and nearly still."}
+  - {nodes: 1, model: Wan-AI/Wan2.2-T2V-A14B-Diffusers, date: "2026-12-08",
+     notes: "Video, same node and image; ready in 150 s. Text to video,
+     832x480, seconds=5 (121 frames at 24 fps), the default 40 steps: 3044 s.
+     73.3 GB of GPU memory at the peak and 67.4 GB held; 81 GB of the node in
+     use."}
+# Not under `verified`, because it did not start: Lightricks/LTX-2.5-Diffusers.
+# The engine failed in 60 s on 2026-12-08 with "FileNotFoundError: Unable to
+# resolve LTX artifact 'vae/ltx-2.5-video-vae-bf16.safetensors' ... place the
+# file in the model root or make Lightricks/LTX-2.5 available". It wants the
+# single-file artefacts of `Lightricks/LTX-2.5`; the diffusers repository's
+# `vae/` holds only `config.json` and `diffusion_pytorch_model.safetensors`.
+# That model runs on sglang-diffusion. Wan-AI/Wan2.2-I2V-A14B-Diffusers was
+# not tried here.
