@@ -124,7 +124,8 @@ video)
   # Three calls: a job is made, polled until it is done, and its mp4 fetched.
   # A form, not JSON, and the same fields on both engines that serve video.
   # 3 s at 20 steps is the shortest clip that was measured: 166 s on a GB10
-  # with the default model on vllm-omni. This branch itself has not been run.
+  # with the default model on vllm-omni. Run on a GB10 for both engines: an mp4
+  # after 200 s on vllm-omni and 240 s on sglang-diffusion.
   SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
   echo "== video generation ($SERVED)"
   JOB=$(curl -fsS "http://127.0.0.1:$PORT/v1/videos" --form-string "model=$SERVED" \
