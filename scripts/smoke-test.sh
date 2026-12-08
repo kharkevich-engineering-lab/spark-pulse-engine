@@ -10,7 +10,9 @@
 # command with a small model, waits for the readiness endpoint, hits
 # /v1/models and one request of the kind the engine serves (a chat completion,
 # or one picture for an engine whose `capabilities.serves` says image), then
-# tears down.
+# tears down. An engine that serves both pictures and video is asked for a
+# picture; SMOKE_KIND=video asks it for a short clip instead (create, poll,
+# fetch), which takes minutes.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TOOL="${CONTAINER_TOOL:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}"
@@ -27,9 +29,23 @@ py() { python3 -c "import yaml,sys; e=yaml.safe_load(open('$YAML')); print($1)";
 # chat completion against a diffusion server is a 404, not a smoke test.
 SERVES=$(py '" ".join(e.get("capabilities",{}).get("serves") or ["chat"])')
 case " $SERVES " in
-  *" chat "*) KIND=chat;  DEFAULT_MODEL=Qwen/Qwen2.5-0.5B-Instruct ;;
-  *" image "*) KIND=image; DEFAULT_MODEL=black-forest-labs/FLUX.2-klein-4B ;;
-  *) KIND=none; DEFAULT_MODEL= ;;
+  *" chat "*) KIND=chat ;;
+  *" image "*) KIND=image ;;
+  *" video "*) KIND=video ;;
+  *) KIND=none ;;
+esac
+# The caller may pick among the kinds the engine claims, and only those.
+if [ -n "${SMOKE_KIND:-}" ]; then
+  case " $SERVES " in
+    *" $SMOKE_KIND "*) KIND=$SMOKE_KIND ;;
+    *) echo "this engine serves $SERVES, not $SMOKE_KIND"; exit 2 ;;
+  esac
+fi
+case "$KIND" in
+  chat) DEFAULT_MODEL=Qwen/Qwen2.5-0.5B-Instruct ;;
+  image) DEFAULT_MODEL=black-forest-labs/FLUX.2-klein-4B ;;
+  video) DEFAULT_MODEL=Wan-AI/Wan2.2-TI2V-5B-Diffusers ;;
+  *) DEFAULT_MODEL= ;;
 esac
 MODEL="${3:-${DEFAULT_MODEL:?this engine serves $SERVES: name a model}}"
 SERVE=$(py 'e["runtime"]["serve"]')
@@ -103,6 +119,29 @@ image)
   curl -fsS "http://127.0.0.1:$PORT/v1/images/generations" -H 'Content-Type: application/json' \
     -d "{\"model\":\"$SERVED\",\"prompt\":\"A red fox on a wooden bench in the snow\",\"size\":\"1024x1024\",\"response_format\":\"b64_json\"}" \
     | python3 -c 'import json,sys; r=json.load(sys.stdin); print(len(r["data"][0]["b64_json"]), "base64 characters of picture")'
+  ;;
+video)
+  # Three calls: a job is made, polled until it is done, and its mp4 fetched.
+  # A form, not JSON, and the same fields on both engines that serve video.
+  # 3 s at 20 steps is the shortest clip that was measured: 166 s on a GB10
+  # with the default model on vllm-omni. Run on a GB10 for both engines: an mp4
+  # after 200 s on vllm-omni and 240 s on sglang-diffusion.
+  SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
+  echo "== video generation ($SERVED)"
+  JOB=$(curl -fsS "http://127.0.0.1:$PORT/v1/videos" --form-string "model=$SERVED" \
+    --form-string "prompt=A red fox running across a snowy park toward the camera" \
+    -F size=1280x704 -F seconds=3 -F num_inference_steps=20 \
+    | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  echo "job $JOB"
+  STATUS=queued
+  for ((i=0; i<${VIDEO_TIMEOUT:-1800}; i+=10)); do
+    STATUS=$(curl -fsS "http://127.0.0.1:$PORT/v1/videos/$JOB" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status"))')
+    case "$STATUS" in queued|in_progress) sleep 10 ;; *) break ;; esac
+  done
+  [ "$STATUS" = completed ] || { echo "video job ended as: $STATUS"; "$TOOL" logs "$NAME" | tail -50; exit 1; }
+  CLIP=$(mktemp --suffix=.mp4)
+  curl -fsS -o "$CLIP" "http://127.0.0.1:$PORT/v1/videos/$JOB/content"
+  echo "$(stat -c %s "$CLIP") bytes of mp4 after ${i}s"; rm -f "$CLIP"
   ;;
 *)
   echo "== no request sent: this script has none for an engine that serves $SERVES"
