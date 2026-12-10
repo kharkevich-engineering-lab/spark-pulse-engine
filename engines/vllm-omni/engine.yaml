@@ -2,10 +2,11 @@ schema_version: "1"
 engine: vllm-omni
 variant: default
 description: >-
-  vLLM-Omni, the vLLM project's server for diffusion models, from the image the
-  project publishes. Serves one image or video model, a Hugging Face
-  repository in diffusers layout, through the OpenAI images API or the
-  asynchronous videos API.
+  vLLM-Omni, the vLLM project's server for diffusion and audio models, from
+  the image the project publishes. Serves one model at a time: a picture or
+  video model in diffusers layout through the OpenAI images API or the
+  asynchronous videos API, or a speech or music model through the OpenAI
+  speech API.
 # Built by the vLLM project, not here: `build.external` below.
 #
 # Its own engine name rather than a variant of `vllm`, and that is the point:
@@ -66,9 +67,9 @@ runtime:
     port: --port
     host: --host
 
-# `serves` is what lets a recipe with `serves: image` or `serves: video` run
-# here; without it Spark Pulse takes an engine it has no class for to serve
-# chat. Image and video, each after it was launched (the runs are under
+# `serves` is what lets a recipe with `serves: image`, `video`, `speech` or
+# `music` run here; without it Spark Pulse takes an engine it has no class for
+# to serve chat. Each kind after it was launched (the runs are under
 # `verified`); not chat: no chat model has been launched from this image. One
 # node: nothing spans two.
 #
@@ -91,7 +92,42 @@ runtime:
 #     jobs, so Spark Pulse shows 4 running while one is.
 #   - `generate_sound=true` was accepted and ignored on Wan2.2-TI2V-5B: the
 #     mp4 had no audio stream.
-capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image, video]}
+#
+# What a client has to know about speech:
+#   - One call, `POST /v1/audio/speech`, JSON in and audio out: the OpenAI
+#     fields `model`, `input`, `voice` and `response_format` (wav, pcm, mp3 and
+#     others), plus vLLM-Omni's own. `language` takes an English name
+#     ("Russian", not "ru") for Qwen3-TTS. `task_type` picks a Qwen3-TTS mode
+#     (CustomVoice, VoiceDesign, Base). Cloning is `ref_audio`, a data URL of
+#     3 to 10 s of the voice, with `ref_text`, what is said in it, on a Base
+#     model. `instructions` describes a voice in words on a VoiceDesign model.
+#   - `GET /v1/audio/voices` lists a CustomVoice model's named voices.
+#   - Streaming: `"stream": true, "stream_format": "audio", "response_format":
+#     "pcm"` sends raw PCM as it is made. The first bytes came in 58 ms on
+#     Qwen3-TTS CustomVoice and 126 ms when cloning.
+#   - Some models need a Python package the image does not carry: VoxCPM2
+#     imports `voxcpm`, and stops at start without it. `vllm-omni/voxcpm` is
+#     this image with that package.
+#
+# What a client has to know about music: it goes through the same speech
+# endpoint. On MiniMax Music 3 the lyrics are `input` and the description of
+# the song (genre, mood, instruments, tempo) is `instructions`;
+# `max_new_tokens` bounds the length (1250 gave 40 to 45 s). One request is
+# one song, returned whole when it is done: 215 s for 40 s of song here. The
+# model card does not list Russian, so a Russian song was not asked of it.
+#
+# Speech and music models run as two stages (a language model and an audio
+# decoder), and each stage takes its own share of the GPU memory from the
+# model's deploy file inside the image, whatever a deploy sends: no memory
+# fraction is mapped above, so a recipe cannot hand it one. The shares by
+# default are large for one GB10: Qwen3-TTS 0.3 and 0.3, which is about 72 GB
+# for a model of 1.7B, and MiniMax Music 3 0.6 and 0.2. They are changed with
+# `--stage-overrides`, a JSON object keyed by stage number, in a recipe's
+# args:
+#     --stage-overrides '{"0": {"gpu_memory_utilization": 0.08}, "1": {"gpu_memory_utilization": 0.08}}'
+# The runs under `verified` used 0.08 and 0.08 for Qwen3-TTS and 0.35 and 0.25
+# for MiniMax Music 3. What a run holds is the sum of its stages.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [image, video, speech, music]}
 verified:
   - {nodes: 1, model: black-forest-labs/FLUX.2-klein-4B, date: "2026-12-07",
      notes: "GB10, Spark Pulse 2.6.1 with this spec as a local index entry
@@ -134,6 +170,29 @@ verified:
      832x480, seconds=5 (121 frames at 24 fps), the default 40 steps: 3044 s.
      73.3 GB of GPU memory at the peak and 67.4 GB held; 81 GB of the node in
      use."}
+  - {nodes: 1, model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice, date: "2026-12-09",
+     notes: "Speech. GB10, same image (digest 9ebe23bf), started by hand with
+     the flags Spark Pulse renders plus --stage-overrides at 0.08 and 0.08,
+     because Spark Pulse then refused serves: speech here; ready in 165 s,
+     16.0 GiB of the node and 8.5 GiB of GPU memory. 0.41 s of work for 1 s of
+     speech; first audio in 58 ms streaming. Ten languages declared, ten
+     spoken: an ordinary sentence in each came back word for word through a
+     recogniser."}
+  - {nodes: 1, model: Qwen/Qwen3-TTS-12Hz-1.7B-Base, date: "2026-12-09",
+     notes: "Speech, cloning. Same node, image and overrides; ready in 154 s,
+     16.2 GiB of the node. ref_audio and ref_text from a 3 to 10 s recording in
+     Russian and in English; first audio in 126 ms streaming."}
+  - {nodes: 1, model: MiniMaxAI/MiniMax-Music3, date: "2026-12-09",
+     notes: "Music. Same node and image, --stage-overrides at 0.35 and 0.25;
+     ready in 198 s, 64.9 GiB of the node and 52.9 GiB of GPU memory. A song
+     of 39.5 s with English lyrics in 215 s and an instrumental of 44.9 s in
+     247 s, neither silent nor clipped; the sung words matched the lyrics but
+     for one line the model added at the end."}
+  - {nodes: 1, model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice, date: "2026-12-10",
+     notes: "scripts/smoke-test.sh with SMOKE_KIND=speech on the same image:
+     ready in 155 s with the script's stage overrides, a sentence as WAV in
+     the first listed voice. SMOKE_KIND=music with MiniMaxAI/MiniMax-Music3:
+     ready in 205 s, a short instrumental as WAV."}
 # Not under `verified`, because it did not start: Lightricks/LTX-2.5-Diffusers.
 # The engine failed in 60 s on 2026-12-08 with "FileNotFoundError: Unable to
 # resolve LTX artifact 'vae/ltx-2.5-video-vae-bf16.safetensors' ... place the
