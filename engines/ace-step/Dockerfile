@@ -63,7 +63,11 @@ RUN set -eu; \
 
 COPY ace-step-serve /usr/local/bin/ace-step-serve
 
+# Spark Pulse runs an engine as the node's own user, not as root. ACE-Step
+# writes inside its project (checkpoints, outputs, caches), so the project is
+# writable by whoever runs it; the container's layer is thrown away anyway.
 RUN set -eu; chmod 0755 /usr/local/bin/ace-step-serve; mkdir -p /workspace; \
+    chmod -R a+rwX /app; \
     { echo "engine: ace-step"; \
       echo "variant: ${ENGINE_VARIANT}"; \
       echo "version: ${ENGINE_VERSION}"; \
