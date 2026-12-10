@@ -1,0 +1,90 @@
+schema_version: "1"
+engine: vllm-omni
+variant: voxcpm
+description: >-
+  The vLLM-Omni image plus OpenBMB's `voxcpm` package, which vLLM-Omni's
+  VoxCPM2 support imports and the published image does not carry. For
+  VoxCPM2 (text to speech in 30 languages, and cloning); everything else
+  stays on `vllm-omni/default`.
+# A variant, not a new version of the default: the default is the vLLM
+# project's own image, unchanged, and this is one package on top of it for one
+# family of models. Remove it when a vLLM-Omni release carries `voxcpm`.
+image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm-omni-voxcpm
+version: 0.1.0
+# The base is a multi-platform index; only arm64 has been built and run.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+
+sources:
+  # vllm/vllm-omni:v0.34.0, the image `vllm-omni/default` pins.
+  vllm_omni:
+    image: docker.io/vllm/vllm-omni@sha256:9ebe23bf849e2cc2c0d474db6fbb964ca81ba0cee912b8c21b4bd38b5d1c0791
+  # From PyPI, Apache-2.0. The Dockerfile keeps the server's own packages at
+  # the versions in the base and fails the build if pip would move them.
+  voxcpm:
+    version: "2.0.3"
+
+# The runtime contract of `vllm-omni/default`, which this image is underneath.
+runtime:
+  # In the image and writable by the user the engine runs as. Spark Pulse
+  # starts an engine it renders from the spec alone in this directory; the
+  # runs under `verified` were started in the image's own.
+  workdir: /tmp
+  serve: vllm serve
+  model_arg: positional
+  # `vllm serve` wants the model as its first positional argument: `vllm serve
+  # --omni <model>` stops with "`model` should be provided as the first
+  # positional argument". So the two flags every launch needs cannot sit in
+  # `serve`, which comes before the model, and are rendered after it instead.
+  # `--omni` picks the diffusion server; `--log-stats` is what fills /metrics,
+  # which otherwise answers 200 with nothing in it.
+  extra_args: [--omni, --log-stats]
+  readiness: /health
+  models_endpoint: /v1/models
+  # Served, in Prometheus format, under `vllm_omni:` names. Spark Pulse reads
+  # requests running, waiting and finished from them.
+  metrics: /metrics
+  ports: {api: 8000}
+  cache_mounts: [~/.cache/huggingface]
+  env:
+    # The control plane decides where the model bytes come from: a deploy is
+    # refused until the repository is in the catalogue, so the engine never
+    # has to reach the hub, and must not quietly fetch a second copy.
+    HF_HUB_OFFLINE: "1"
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    keepalive: sleep infinity
+  multi_node:
+    style: none
+  # Host and port, and nothing else. A diffusion server has no context window,
+  # no KV cache and no memory fraction to hand it, so no LLM param is mapped
+  # and none is rendered, whatever a deploy sends. With no fraction mapped the
+  # run makes no memory claim up front; Spark Pulse measures what it holds.
+  param_flags:
+    port: --port
+    host: --host
+
+# Speech only: this image exists for VoxCPM2, and it is the only kind it was
+# launched for. The request is the one `vllm-omni/default` describes for
+# speech: `POST /v1/audio/speech` with `model`, `input` and
+# `response_format`; cloning with `ref_audio` (a data URL) and `ref_text`.
+# VoxCPM2 runs as one stage at 0.3 of the GPU memory with its KV cache held to
+# 6 GiB by the deploy file in the image; `--stage-overrides` changes it as on
+# the default.
+capabilities: {mods: true, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [speech]}
+verified:
+  - {nodes: 1, model: openbmb/VoxCPM2, date: "2026-12-09",
+     notes: "GB10, a build of this Dockerfile made on the node over the
+     pinned base (voxcpm 2.0.3; torch, transformers, vllm and vllm-omni
+     unchanged, as the build checks), started by hand with the flags Spark
+     Pulse renders; ready in 152 s, 18.2 GiB of the node and 12.5 GiB of GPU
+     memory. 0.33 s of work for 1 s of speech, first audio in 165 ms
+     streaming. 30 languages declared: an ordinary sentence came back word
+     for word through a recogniser in 24 of the 27 that one could check;
+     cloning from a Russian and an English recording."}
+  - {nodes: 1, model: openbmb/VoxCPM2, date: "2026-12-10",
+     notes: "This Dockerfile built on the node from the pinned base, the
+     package check in it passing; scripts/smoke-test.sh: ready in 155 s, a
+     sentence as WAV."}

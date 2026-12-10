@@ -5,6 +5,8 @@
 #   scripts/smoke-test.sh engines/vllm  [IMAGE_REF] [MODEL]
 #   scripts/smoke-test.sh engines/sglang [IMAGE_REF] [MODEL]
 #   scripts/smoke-test.sh engines/vllm-omni [IMAGE_REF] [MODEL]
+#   SMOKE_KIND=speech scripts/smoke-test.sh engines/vllm-omni
+#   scripts/smoke-test.sh engines/ace-step [IMAGE_REF]
 #
 # Starts an idle container the way Spark Pulse does, execs the engine's serve
 # command with a small model, waits for the readiness endpoint, hits
@@ -12,7 +14,10 @@
 # or one picture for an engine whose `capabilities.serves` says image), then
 # tears down. An engine that serves both pictures and video is asked for a
 # picture; SMOKE_KIND=video asks it for a short clip instead (create, poll,
-# fetch), which takes minutes.
+# fetch), which takes minutes. SMOKE_KIND=speech, transcription or music asks
+# an engine that claims the kind for a sentence spoken, a recording written
+# down, or a short instrumental; an engine that claims nothing else is asked
+# for its own kind without SMOKE_KIND.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TOOL="${CONTAINER_TOOL:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}"
@@ -32,8 +37,13 @@ case " $SERVES " in
   *" chat "*) KIND=chat ;;
   *" image "*) KIND=image ;;
   *" video "*) KIND=video ;;
+  *" speech "*) KIND=speech ;;
+  *" transcription "*) KIND=transcription ;;
+  *" music "*) KIND=music ;;
   *) KIND=none ;;
 esac
+ENGINE=$(py 'e["engine"]')
+VARIANT=$(py 'e["variant"]')
 # The caller may pick among the kinds the engine claims, and only those.
 if [ -n "${SMOKE_KIND:-}" ]; then
   case " $SERVES " in
@@ -45,8 +55,24 @@ case "$KIND" in
   chat) DEFAULT_MODEL=Qwen/Qwen2.5-0.5B-Instruct ;;
   image) DEFAULT_MODEL=black-forest-labs/FLUX.2-klein-4B ;;
   video) DEFAULT_MODEL=Wan-AI/Wan2.2-TI2V-5B-Diffusers ;;
+  speech) DEFAULT_MODEL=Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
+          [ "$VARIANT" = voxcpm ] && DEFAULT_MODEL=openbmb/VoxCPM2 ;;
+  transcription) DEFAULT_MODEL=openai/whisper-large-v3-turbo ;;
+  music) DEFAULT_MODEL=MiniMaxAI/MiniMax-Music3
+         [ "$ENGINE" = ace-step ] && DEFAULT_MODEL=ACE-Music/Ace-Step1.5 ;;
   *) DEFAULT_MODEL= ;;
 esac
+# vLLM-Omni's speech and music models run as two stages, and each takes its
+# share of the GPU from the model's deploy file: 0.3 and 0.3 for Qwen3-TTS,
+# about 72 GB of a GB10 for a 1.7B model. The defaults below are the shares the
+# runs in engines/vllm-omni/engine.yaml used; EXTRA_ARGS replaces them. The
+# JSON is single-quoted because the command line is run by `bash -c`.
+if [ -z "${EXTRA_ARGS+x}" ] && [ "$ENGINE" = vllm-omni ]; then
+  case "${3:-$DEFAULT_MODEL}" in
+    Qwen/Qwen3-TTS-*) EXTRA_ARGS="--stage-overrides '{\"0\":{\"gpu_memory_utilization\":0.08},\"1\":{\"gpu_memory_utilization\":0.08}}'" ;;
+    MiniMaxAI/MiniMax-Music3) EXTRA_ARGS="--stage-overrides '{\"0\":{\"gpu_memory_utilization\":0.35},\"1\":{\"gpu_memory_utilization\":0.25}}'" ;;
+  esac
+fi
 MODEL="${3:-${DEFAULT_MODEL:?this engine serves $SERVES: name a model}}"
 SERVE=$(py 'e["runtime"]["serve"]')
 MODEL_ARG=$(py 'e["runtime"].get("model_arg","positional")')
@@ -142,6 +168,75 @@ video)
   CLIP=$(mktemp --suffix=.mp4)
   curl -fsS -o "$CLIP" "http://127.0.0.1:$PORT/v1/videos/$JOB/content"
   echo "$(stat -c %s "$CLIP") bytes of mp4 after ${i}s"; rm -f "$CLIP"
+  ;;
+speech)
+  # One sentence as WAV. A model with named voices lists them, and the first
+  # is used; one without answers that list empty and takes no voice.
+  SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
+  VOICE=$(curl -fsS "http://127.0.0.1:$PORT/v1/audio/voices" 2>/dev/null | python3 -c 'import json,sys
+try:
+    v = json.load(sys.stdin).get("voices") or []
+    print(v[0] if isinstance(v[0], str) else v[0].get("name", ""))
+except Exception:
+    print("")' || true)
+  echo "== speech ($SERVED${VOICE:+, voice $VOICE})"
+  WAV=$(mktemp --suffix=.wav)
+  curl -fsS -o "$WAV" "http://127.0.0.1:$PORT/v1/audio/speech" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$SERVED\",\"input\":\"A red fox sat on a wooden bench in the snow.\",\"response_format\":\"wav\"${VOICE:+,\"voice\":\"$VOICE\"}}"
+  [ "$(head -c 4 "$WAV")" = RIFF ] || { echo "not a WAV"; head -c 300 "$WAV"; exit 1; }
+  echo "$(stat -c %s "$WAV") bytes of WAV"; rm -f "$WAV"
+  ;;
+transcription)
+  # A recording to write down: SMOKE_AUDIO if given, else three seconds of a
+  # tone made here, which checks the request path and the decoder rather than
+  # the words (the text may well be empty).
+  SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
+  AUDIO="${SMOKE_AUDIO:-}"
+  if [ -z "$AUDIO" ]; then
+    AUDIO=$(mktemp --suffix=.wav)
+    python3 - "$AUDIO" <<'PY'
+import math, struct, sys, wave
+with wave.open(sys.argv[1], "wb") as w:
+    w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+    w.writeframes(b"".join(struct.pack("<h", int(8000 * math.sin(2 * math.pi * 440 * i / 16000))) for i in range(48000)))
+PY
+  fi
+  echo "== transcription ($SERVED, $(basename "$AUDIO"))"
+  curl -fsS "http://127.0.0.1:$PORT/v1/audio/transcriptions" -F "file=@$AUDIO" --form-string "model=$SERVED" \
+    | python3 -c 'import json,sys; r=json.load(sys.stdin); print("text:", repr(r["text"][:200]))'
+  ;;
+music)
+  T0=$SECONDS
+  if [ "$ENGINE" = ace-step ]; then
+    # A job: release, poll, fetch. The first request also loads the models,
+    # about 80 s on a GB10 before the 10 s of music are made.
+    echo "== music (ACE-Step job)"
+    TASK=$(curl -fsS "http://127.0.0.1:$PORT/release_task" -H 'Content-Type: application/json' \
+      -d '{"prompt":"calm acoustic guitar, warm, slow","lyrics":"[Instrumental]","audio_duration":10,"inference_steps":8,"thinking":false,"audio_format":"wav","batch_size":1}' \
+      | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"]["task_id"])')
+    echo "task $TASK"
+    for ((i=0; i<${MUSIC_TIMEOUT:-900}; i+=5)); do
+      ITEM=$(curl -fsS "http://127.0.0.1:$PORT/query_result" -H 'Content-Type: application/json' -d "{\"task_id_list\":[\"$TASK\"]}")
+      STATUS=$(echo "$ITEM" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["status"])')
+      [ "$STATUS" = 1 ] || [ "$STATUS" = 2 ] && break
+      sleep 5
+    done
+    [ "$STATUS" = 1 ] || { echo "music job ended as: $STATUS"; echo "$ITEM" | head -c 600; "$TOOL" logs "$NAME" | tail -50; exit 1; }
+    FILE=$(echo "$ITEM" | python3 -c 'import json,sys; print(json.loads(json.load(sys.stdin)["data"][0]["result"])[0]["file"])')
+    WAV=$(mktemp --suffix=.wav)
+    case "$FILE" in http*) URL="$FILE" ;; *) URL="http://127.0.0.1:$PORT$FILE" ;; esac
+    curl -fsS -o "$WAV" "$URL"
+  else
+    # One request, the song whole when it is done: the lyrics are `input`,
+    # the description `instructions`. A short instrumental.
+    SERVED=$(curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -c 'import json,sys; print(json.load(sys.stdin)["data"][0]["id"])')
+    echo "== music ($SERVED)"
+    WAV=$(mktemp --suffix=.wav)
+    curl -fsS -o "$WAV" --max-time "${MUSIC_TIMEOUT:-900}" "http://127.0.0.1:$PORT/v1/audio/speech" -H 'Content-Type: application/json' \
+      -d "{\"model\":\"$SERVED\",\"input\":\"[Instrumental]\",\"instructions\":\"calm acoustic guitar, warm, slow\",\"response_format\":\"wav\",\"max_new_tokens\":300}"
+  fi
+  [ "$(head -c 4 "$WAV")" = RIFF ] || { echo "not a WAV"; head -c 300 "$WAV"; exit 1; }
+  echo "$(stat -c %s "$WAV") bytes of WAV after $((SECONDS - T0))s"; rm -f "$WAV"
   ;;
 *)
   echo "== no request sent: this script has none for an engine that serves $SERVES"

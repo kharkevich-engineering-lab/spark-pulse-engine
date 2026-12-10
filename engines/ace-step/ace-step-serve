@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""ace-step-serve <hf-repo> [api server flags]: ACE-Step 1.5's API server for a
+model repository that is already in the Hugging Face cache, and nothing else.
+
+ACE-Step reads its models from `<project>/checkpoints` in its own layout
+(`acestep-v15-turbo/`, `acestep-5Hz-lm-1.7B/`, `vae/`, ...), which is what the
+`ACE-Music/Ace-Step1.5` repository holds. Its API server does not read the
+ACESTEP_CHECKPOINTS_DIR variable the downloader documents: it builds the path
+from the project root. Spark Pulse hands an engine a repository id, so this
+
+  1. resolves the id to its snapshot in the cache, without the network;
+  2. links /app/checkpoints to that snapshot;
+  3. refuses to start unless every model the server will load is there: the
+     main components, the diffusion model of ACESTEP_CONFIG_PATH and the
+     language model of ACESTEP_LM_MODEL_PATH;
+  4. turns ACE-Step's downloader off in the server's process. Left alone it
+     fetches a missing model on the first request and, when Hugging Face is
+     offline, falls back to ModelScope, which HF_HUB_OFFLINE does not cover.
+     The control plane decides where model bytes come from, so here a missing
+     model is an error, never a download;
+  5. runs the server with the rest of the arguments (`--host`, `--port`, ...).
+"""
+import os
+import sys
+from pathlib import Path
+
+from huggingface_hub import snapshot_download
+
+CHECKPOINTS = Path("/app/checkpoints")
+
+
+def _refuse(*_args, **_kwargs):
+    raise RuntimeError(
+        "ace-step-serve: model downloads are turned off in this image; "
+        "put the model in the Hugging Face cache first"
+    )
+
+
+def main(argv: list[str]) -> None:
+    if not argv or argv[0].startswith("-"):
+        sys.exit("usage: ace-step-serve <hf-repo> [api server flags]")
+    repo, rest = argv[0], argv[1:]
+    path = Path(repo if os.path.isdir(repo) else snapshot_download(repo, local_files_only=True))
+
+    if CHECKPOINTS.is_symlink():
+        CHECKPOINTS.unlink()
+    elif CHECKPOINTS.exists():
+        sys.exit(f"ace-step-serve: {CHECKPOINTS} exists and is not a link; not replacing it")
+    CHECKPOINTS.symlink_to(path)
+    print(f"[ace-step-serve] {repo} -> {path}, linked at {CHECKPOINTS}", flush=True)
+
+    from acestep import model_downloader as md
+
+    wanted = list(md.MAIN_MODEL_COMPONENTS)
+    for var in ("ACESTEP_CONFIG_PATH", "ACESTEP_LM_MODEL_PATH"):
+        name = os.environ.get(var, "").strip()
+        if name and name not in wanted:
+            wanted.append(name)
+    missing = [name for name in wanted if not md._contains_model_weights(CHECKPOINTS / name)]
+    if missing:
+        sys.exit(f"ace-step-serve: not in {repo}: {', '.join(missing)}")
+
+    md._download_from_huggingface_internal = _refuse
+    md._download_from_modelscope_internal = _refuse
+
+    # The server runs uvicorn in this process with one worker, and imports
+    # its app from modules already loaded here, so the patch above holds.
+    sys.argv = ["acestep.api_server", *rest]
+    from acestep.api_server import main as serve
+
+    serve()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

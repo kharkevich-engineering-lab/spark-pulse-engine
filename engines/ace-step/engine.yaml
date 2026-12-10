@@ -1,0 +1,102 @@
+schema_version: "1"
+engine: ace-step
+variant: default
+description: >-
+  ACE-Step 1.5's API server, built here from its source: songs with vocals in
+  many languages, and instrumentals, from a description and lyrics, through
+  its own REST API of jobs. MIT.
+# Its own engine because nothing else serves it: vLLM-Omni has no ACE-Step
+# model class, and the server is not OpenAI-shaped. Under a name Spark Pulse
+# has no class for, the launch is this file and nothing else.
+image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/ace-step
+version: 0.1.0
+# Built and run on arm64 only; the project's pins for this platform are what
+# the Dockerfile follows.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+
+sources:
+  # nvcr.io/nvidia/pytorch:26.07-py3, for its CUDA 13 toolkit.
+  pytorch:
+    image: nvcr.io/nvidia/pytorch@sha256:2140e699b3beaf7f96a0081fd9c9406bc3832b435cdb60dfa2d261f7d2f34a1c
+  # The commit the image was built and run from on 2026-12-09 ("fix(jetson):
+  # remove GPL video codecs, fix ffmpeg/examples/healthcheck (#1190)").
+  ace_step:
+    repo: https://github.com/ACE-Music/ACE-Step-1.5.git
+    ref: ca1e85fe9430179831e6bc6be790c332190a3866
+
+build_args:
+  TORCH_INDEX: https://download.pytorch.org/whl/cu130
+
+runtime:
+  workdir: /app
+  # A launcher in the image (ace-step-serve). It resolves the model's
+  # repository id to its snapshot in the Hugging Face cache, links
+  # /app/checkpoints to it (the API server reads that path and nothing else),
+  # refuses to start unless every model the server will load is there, turns
+  # ACE-Step's own downloader off and runs the API server with the rest of the
+  # arguments. Left on, that downloader fetches a missing model on the first
+  # request and, with Hugging Face offline, falls back to ModelScope, which
+  # HF_HUB_OFFLINE does not stop. The repository is `ACE-Music/Ace-Step1.5`,
+  # which holds ACE-Step's whole checkpoints directory.
+  serve: ace-step-serve
+  model_arg: positional
+  # Answers as soon as the server listens, which is within seconds: the models
+  # are loaded by the first request, which takes about 80 s more. A run that
+  # Spark Pulse reports ready has not loaded anything yet.
+  readiness: /health
+  models_endpoint: /v1/models
+  # No Prometheus endpoint. `GET /v1/stats` reports the queue in JSON.
+  metrics: null
+  ports: {api: 8001}
+  cache_mounts: [~/.cache/huggingface]
+  env:
+    # The control plane decides where model bytes come from, as for every
+    # engine: the repository is in the cache before a deploy is accepted.
+    HF_HUB_OFFLINE: "1"
+    # The diffusion model and the planning language model to load, by their
+    # directory names in the repository. The server's own default language
+    # model (0.6B) is not in `ACE-Music/Ace-Step1.5`; the 1.7B one is.
+    ACESTEP_CONFIG_PATH: acestep-v15-turbo
+    ACESTEP_LM_MODEL_PATH: acestep-5Hz-lm-1.7B
+  container:
+    privileged: true
+    ipc_host: true
+    network_host: true
+    keepalive: sleep infinity
+  multi_node:
+    style: none
+  # Host and port only. The server takes no memory fraction and no context
+  # length; it holds what its two models need.
+  param_flags:
+    port: --port
+    host: --host
+
+# What a client has to know, which no recipe can set for it:
+#   - A song is a job. `POST /release_task` (JSON: `prompt` describing the
+#     song, `lyrics` with [verse]/[chorus] tags or "[Instrumental]",
+#     `vocal_language`, `audio_duration` in seconds, `inference_steps` (8 for
+#     the turbo model), `audio_format`, `thinking`) answers `data.task_id`.
+#     `POST /query_result` with `{"task_id_list": [id]}` is polled until the
+#     item's `status` is 1 (done) or 2 (failed); `result` is a JSON string
+#     whose first entry's `file` is a path under `/v1/audio?path=...`.
+#   - `thinking: true` lets the 1.7B language model plan the song first. It
+#     also chose its own tempo: asked 118, 84 and 78 BPM, it wrote 100, 77 and
+#     88.
+#   - One worker, one job at a time; the queue holds the rest.
+#   - No key unless one is set (`ACESTEP_API_KEY` in a recipe's env); on a host
+#     network the port is open to the network.
+capabilities: {mods: false, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [music]}
+verified:
+  - {nodes: 1, model: ACE-Music/Ace-Step1.5, date: "2026-12-09",
+     notes: "GB10, an image built on the node from the same base, commit and
+     package versions as this Dockerfile, started by hand on port 8001;
+     listening in 5 s, the models loaded by the first request in about 80 s,
+     22.7 GiB of the node and 15.9 GiB of GPU memory. Songs of 45 s with
+     English and with Russian lyrics and an instrumental, the last two in 12
+     and 15 s each; none silent or clipped."}
+  - {nodes: 1, model: ACE-Music/Ace-Step1.5, date: "2026-12-10",
+     notes: "This Dockerfile built on the node, scripts/smoke-test.sh: ready in
+     5 s, a 10 s instrumental 95 s after the request, the model load
+     included; nothing received from the network during the test. Also run
+     with every outbound connection refused: the same, in 91 s."}

@@ -34,13 +34,15 @@ index and pulls by digest.
 
 | Engine dir | Image | What it is |
 |---|---|---|
-| `engines/vllm` | `ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm` | vLLM built from source with the Spark patch queue |
+| `engines/vllm` | `ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/vllm` | vLLM built from source with the Spark patch queue; serves chat, embeddings and transcription (Whisper, Qwen3-ASR, Nemotron Transcribe) |
 | `engines/vllm-b12x` | `.../spark-pulse-engine/vllm-b12x` | vLLM from the local-inference-lab fork plus B12X kernels |
 | `engines/vllm-qwen4` | `docker.io/vllm/vllm-openai` (tag `qwen4`) | vLLM with the Qwen4 MoE model class, the vLLM project's own image for it (external) |
 | `engines/vllm-gigachat4` | `.../spark-pulse-engine/vllm-gigachat4` | The `vllm` image plus the open vLLM pull request [#69762](https://github.com/vllm-project/vllm/pull/69762) that adds GigaChat4, applied to the installed package; to be removed when a vLLM release carries the model |
 | `engines/sglang` | `.../spark-pulse-engine/sglang` | SGLang, wrapping the upstream cu130 image |
 | `engines/sglang-diffusion` | `docker.io/lmsysorg/sglang` (tag `v1.0.0-cu130`) | SGLang Diffusion, the SGLang project's own image; serves image and video models through the OpenAI images and videos APIs (external) |
-| `engines/vllm-omni` | `docker.io/vllm/vllm-omni` | vLLM-Omni, the vLLM project's own image; serves image and video models through the OpenAI images and videos APIs (external) |
+| `engines/vllm-omni` | `docker.io/vllm/vllm-omni` | vLLM-Omni, the vLLM project's own image; serves image and video models through the OpenAI images and videos APIs, and speech and music models through the OpenAI speech API (external) |
+| `engines/vllm-omni-voxcpm` | `.../spark-pulse-engine/vllm-omni-voxcpm` | The `vllm-omni` image plus OpenBMB's `voxcpm` package, which VoxCPM2 needs and the published image does not carry |
+| `engines/ace-step` | `.../spark-pulse-engine/ace-step` | [ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5)'s API server (MIT), built from its source on NGC PyTorch: songs with vocals and instrumentals through its own REST API of jobs |
 | `engines/llama-cpp` | `.../spark-pulse-engine/llama-cpp` | llama.cpp's `llama-server`, built from source with CUDA 13 kernels for `sm_121` only |
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
 | `engines/tensorfold` | `.../spark-pulse-engine/tensorfold` | [TensorFold](https://github.com/ashhart/TensorFold)'s `tensorfold-native`, from its pinned Linux aarch64 release archive plus NCCL and verbs; one GB10 or two tensor-parallel ranks |
@@ -67,7 +69,7 @@ scripts/inventory.py           engines/*/engine.yaml -> index.yaml
 scripts/build.sh               local build helper
 scripts/smoke-test.sh          run on a Spark: idle container, exec serve, probe readiness
 scripts/resolve_digests.py     ask each registry what is actually published
-.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-sglang, build-llama-cpp, build-tensorfold, publish-index
+.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-sglang, build-llama-cpp, build-tensorfold, publish-index
 ```
 
 ## Engines we build, and engines we point at
@@ -129,7 +131,7 @@ from the spec alone and takes to serve chat:
 
 - `capabilities.serves` lists the kinds of workload the image is launched
   for, in the vocabulary of a recipe's `serves` (`chat`, `embedding`, `image`,
-  `video`, `speech`). Listed, it is exactly what the engine claims, in place
+  `video`, `speech`, `transcription`, `music`). Listed, it is exactly what the engine claims, in place
   of what its renderer claims; absent, nothing changes. A kind is claimed
   once it has been launched from the image, so `validate.py` refuses the
   field on a spec with nothing under `verified`.

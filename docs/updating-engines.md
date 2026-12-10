@@ -70,7 +70,11 @@ workflow with a throwaway tag — the second does not exist yet; today a manual
 run pushes the real version tag):
 
 1. `scripts/smoke-test.sh engines/<name> <image>` *(exists)* — the image
-   starts, serves `/v1/models` and answers one chat completion.
+   starts, serves `/v1/models` and answers one request of the kind it serves:
+   a chat completion, a picture, a clip, a sentence spoken, a recording
+   written down or a short instrumental. `SMOKE_KIND` picks among the kinds
+   an engine claims (vllm: `SMOKE_KIND=transcription`; vllm-omni:
+   `video`, `speech`, `music`).
 2. One real recipe for each way the engine is used in practice. For vllm that
    is at least: a single-node model, a two-node tensor-parallel model, a
    quantised (NVFP4) model, a model with image or audio input, and a model

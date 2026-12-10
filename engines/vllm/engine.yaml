@@ -117,6 +117,52 @@ runtime:
     max_num_batched_tokens: --max-num-batched-tokens
     max_num_seqs: --max-num-seqs
 
-capabilities: {mods: true, pr_mods: true, solo: true, cluster: true, mesh: true}
+# `serves` replaces what the vLLM renderer claims (chat and embedding), so both
+# are listed again beside the one this spec adds.
+#
+# What a client has to know about transcription:
+#   - Whisper and Qwen3-ASR answer the OpenAI `POST /v1/audio/transcriptions`
+#     (a multipart form: `file`, `model`, optionally `language`), on vLLM's own
+#     generate runner: nothing is rendered for the kind. The image carries
+#     ffmpeg and vLLM's audio extra for decoding.
+#   - vLLM refuses files over 25 MB and decodes at most 600 s of audio by
+#     default. Both are environment variables of the server,
+#     `VLLM_MAX_AUDIO_CLIP_FILESIZE_MB` and `VLLM_MAX_AUDIO_DECODE_DURATION_S`
+#     (with `VLLM_MAX_AUDIO_DECODE_BYTES`, 256 MiB, beside it), which a recipe
+#     sets in its engine's `env`.
+#   - Nemotron 3.5 Transcribe answers on `/v1/chat/completions` instead, with
+#     the recording as an `audio_url` part of the user message and the
+#     instruction from its model card as text. It also labels speakers. The
+#     card's `--use-replayssm` is refused for its architecture by this vLLM and
+#     `--mamba-cache-mode` does not exist here: it ran without them, without
+#     MTP and without the card's word-timestamp middleware (a NeMo package the
+#     image does not carry).
+capabilities: {mods: true, pr_mods: true, solo: true, cluster: true, mesh: true, serves: [chat, embedding, transcription]}
 verified:
   - {nodes: 1, tp: 1, model: Qwen/Qwen2.5-0.5B-Instruct, date: "2026-09-03", notes: "scripts/smoke-test.sh on GB10 (driver 580.159.03), image 0.1.0 digest 569f436f, vllm 0.28.1rc1.dev345+g4cc0cb6f7 prebuilt wheel; ready in 170s, chat completion ok"}
+  - {nodes: 1, model: Qwen/Qwen3-Embedding-4B, date: "2026-12-09",
+     notes: "Embedding. GB10, the image Spark Pulse pulled for vllm/default
+     (digest 419c46be, vLLM 0.35.0rc1), --runner pooling; ready in 47 s, 61.7
+     texts a second of 128 words in 16-text requests, 22.8 GB of the node.
+     Qwen3-Embedding-8B and BAAI/bge-m3 ran the same day on the same image."}
+  - {nodes: 1, model: openai/whisper-large-v3-turbo, date: "2026-12-09",
+     notes: "Transcription. Same image, launched by Spark Pulse as chat;
+     ready in 87 s, 15.2 GiB of the node at gpu_memory_utilization 0.10 and
+     max_model_len 448. /v1/audio/transcriptions on FLEURS in 49 languages:
+     0.029 s of work for 1 s of audio, 3.1 % of words wrong in Russian and
+     3.8 % in English."}
+  - {nodes: 1, model: Qwen/Qwen3-ASR-1.7B, date: "2026-12-09",
+     notes: "Transcription. Same image, 0.15 and max_model_len 8192; ready in
+     97 s, 20.6 GiB of the node. 0.099 s of work for 1 s of audio, 2.6 % of
+     words wrong in Russian and 2.8 % in English on FLEURS."}
+  - {nodes: 1, model: nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B-NVFP4, date: "2026-12-09",
+     notes: "Transcription with speakers, through /v1/chat/completions. Same
+     image, 0.40, max_model_len 16384, --trust-remote-code --kv-cache-dtype
+     fp8 --no-enable-prefix-caching --mm-processor-cache-gb 0
+     --no-async-scheduling --reasoning-parser nemotron_v3
+     --trust-request-mm-kwargs; ready in 197 s, 50.9 GiB of the node. 0.075 s
+     of work for 1 s of audio; two voices told apart in English."}
+  - {nodes: 1, model: openai/whisper-large-v3-turbo, date: "2026-12-10",
+     notes: "scripts/smoke-test.sh with SMOKE_KIND=transcription on the same
+     image (digest 419c46be): ready in 95 s, a tone transcribed through
+     /v1/audio/transcriptions."}
