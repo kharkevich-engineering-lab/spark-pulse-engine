@@ -9,7 +9,7 @@ description: >-
 # model class, and the server is not OpenAI-shaped. Under a name Spark Pulse
 # has no class for, the launch is this file and nothing else.
 image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/ace-step
-version: 0.1.0
+version: 0.1.1
 # Built and run on arm64 only; the project's pins for this platform are what
 # the Dockerfile follows.
 arch: [linux/arm64]
@@ -31,8 +31,11 @@ build_args:
 runtime:
   workdir: /app
   # A launcher in the image (ace-step-serve). It resolves the model's
-  # repository id to its snapshot in the Hugging Face cache, links
-  # /app/checkpoints to it (the API server reads that path and nothing else),
+  # repository id to its snapshot in the Hugging Face cache, lays
+  # /app/checkpoints out from it (the API server reads that path and nothing
+  # else) with the weights linked and every other file copied, because the
+  # server rewrites its own Python files there and through a link that write
+  # would change the cached repository,
   # refuses to start unless every model the server will load is there, turns
   # ACE-Step's own downloader off and runs the API server with the rest of the
   # arguments. Left on, that downloader fetches a missing model on the first

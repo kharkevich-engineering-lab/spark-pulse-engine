@@ -9,7 +9,12 @@ ACESTEP_CHECKPOINTS_DIR variable the downloader documents: it builds the path
 from the project root. Spark Pulse hands an engine a repository id, so this
 
   1. resolves the id to its snapshot in the cache, without the network;
-  2. links /app/checkpoints to that snapshot;
+  2. builds /app/checkpoints from that snapshot: the weights linked, every
+     other file copied. ACE-Step rewrites its own Python files in the
+     checkpoint directory when they differ from the code it ships; through a
+     link to the snapshot that write lands in the Hugging Face cache, and the
+     cached repository no longer matches the hub (Spark Pulse then refuses
+     to deploy it as not verified). A copy takes the write instead;
   3. refuses to start unless every model the server will load is there: the
      main components, the diffusion model of ACESTEP_CONFIG_PATH and the
      language model of ACESTEP_LM_MODEL_PATH;
@@ -36,18 +41,45 @@ def _refuse(*_args, **_kwargs):
     )
 
 
+#: Files under this size are copied; larger ones (the weights) are linked.
+COPY_BELOW = 4 * 1024 * 1024
+
+#: Left in a directory this script laid out, so a restart may replace it.
+MARK = ".ace-step-serve"
+
+
+def _build_checkpoints(snapshot: Path) -> None:
+    """Lay /app/checkpoints out as the snapshot: weights linked, the rest copied."""
+    import shutil
+
+    if CHECKPOINTS.is_symlink():
+        CHECKPOINTS.unlink()
+    elif CHECKPOINTS.exists():
+        if not (CHECKPOINTS / MARK).exists():
+            sys.exit(f"ace-step-serve: {CHECKPOINTS} exists and was not laid out here; not replacing it")
+        shutil.rmtree(CHECKPOINTS)
+    for src in sorted(snapshot.rglob("*")):
+        dst = CHECKPOINTS / src.relative_to(snapshot)
+        if src.is_dir():
+            dst.mkdir(parents=True, exist_ok=True)
+            continue
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        real = src.resolve()
+        if real.stat().st_size < COPY_BELOW:
+            shutil.copyfile(real, dst)
+        else:
+            dst.symlink_to(real)
+    (CHECKPOINTS / MARK).write_text(f"{snapshot}\n")
+
+
 def main(argv: list[str]) -> None:
     if not argv or argv[0].startswith("-"):
         sys.exit("usage: ace-step-serve <hf-repo> [api server flags]")
     repo, rest = argv[0], argv[1:]
     path = Path(repo if os.path.isdir(repo) else snapshot_download(repo, local_files_only=True))
 
-    if CHECKPOINTS.is_symlink():
-        CHECKPOINTS.unlink()
-    elif CHECKPOINTS.exists():
-        sys.exit(f"ace-step-serve: {CHECKPOINTS} exists and is not a link; not replacing it")
-    CHECKPOINTS.symlink_to(path)
-    print(f"[ace-step-serve] {repo} -> {path}, linked at {CHECKPOINTS}", flush=True)
+    _build_checkpoints(path)
+    print(f"[ace-step-serve] {repo} -> {path}, laid out at {CHECKPOINTS}", flush=True)
 
     from acestep import model_downloader as md
 
