@@ -311,12 +311,13 @@
               "video",
               "speech",
               "transcription",
-              "music"
+              "music",
+              "decision"
             ]
           },
           "minItems": 1,
           "uniqueItems": true,
-          "description": "The kinds of workload this image is launched for, in the vocabulary of a recipe's `serves`. Listed, it is exactly what the engine claims, in place of what its renderer claims; absent, the renderer decides (chat, and embedding for vLLM), as for every spec written before the field. `speech` is text to speech, `transcription` speech to text, `music` songs and instrumentals from a prompt. A kind is claimed once it has been launched from this image, and `verified` is where that run is recorded."
+          "description": "The kinds of workload this image is launched for, in the vocabulary of a recipe's `serves`. Listed, it is exactly what the engine claims, in place of what its renderer claims; absent, the renderer decides (chat, and embedding for vLLM), as for every spec written before the field. `speech` is text to speech, `transcription` speech to text, `music` songs and instrumentals from a prompt, `decision` typed questions about a state answered with probabilities (System 1 models, `POST /v1/systemone`). A kind is claimed once it has been launched from this image, and `verified` is where that run is recorded."
         }
       }
     },

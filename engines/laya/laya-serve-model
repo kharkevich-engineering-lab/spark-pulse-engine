@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""laya-serve-model <repository> [--host H] [--port P]: start laya-serve, the way Spark Pulse launches an engine.
+
+laya-serve takes no arguments; it is configured by LAYA_* variables. Spark Pulse passes the model as an
+argument and the host and port as flags, so this turns the flags into LAYA_HOST and LAYA_PORT and execs it.
+
+The model is `convaiinnovations/laya`, the repository that bundles laya's three checkpoints (english,
+multilingual, typed-decisions). laya-serve has no setting that pins one checkpoint for every request: a
+request names one in `model` ("english", "multilingual", "typed-decisions", or an alias such as "typed"),
+and any other value, a Jev client's "jev-1" included, lets laya route by the language of the state. So a
+repository holding one checkpoint alone is refused here rather than served under a name nobody asks for.
+"""
+import argparse
+import os
+import sys
+
+BUNDLE = "convaiinnovations/laya"
+
+ap = argparse.ArgumentParser(prog="laya-serve-model")
+ap.add_argument("model")
+ap.add_argument("--host", default=os.environ.get("LAYA_HOST", "0.0.0.0"))
+ap.add_argument("--port", default=os.environ.get("LAYA_PORT", "8020"))
+args, rest = ap.parse_known_args()
+if rest:
+    sys.exit("laya-serve-model: laya-serve takes no other arguments, got %s" % " ".join(rest))
+if args.model.rstrip("/") != BUNDLE:
+    sys.exit("laya-serve-model: serves %s, the bundle of laya's checkpoints; a request picks one by `model`. "
+             "Got %s." % (BUNDLE, args.model))
+print("laya-serve-model: %s on %s:%s" % (BUNDLE, args.host, args.port), flush=True)
+os.execvpe("laya-serve", ["laya-serve"], dict(os.environ, LAYA_HOST=args.host, LAYA_PORT=str(args.port)))

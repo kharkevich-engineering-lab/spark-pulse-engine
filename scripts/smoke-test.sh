@@ -7,6 +7,8 @@
 #   scripts/smoke-test.sh engines/vllm-omni [IMAGE_REF] [MODEL]
 #   SMOKE_KIND=speech scripts/smoke-test.sh engines/vllm-omni
 #   scripts/smoke-test.sh engines/ace-step [IMAGE_REF]
+#   scripts/smoke-test.sh engines/sglang-clef [IMAGE_REF]
+#   scripts/smoke-test.sh engines/laya [IMAGE_REF]
 #
 # Starts an idle container the way Spark Pulse does, execs the engine's serve
 # command with a small model, waits for the readiness endpoint, hits
@@ -17,7 +19,8 @@
 # fetch), which takes minutes. SMOKE_KIND=speech, transcription or music asks
 # an engine that claims the kind for a sentence spoken, a recording written
 # down, or a short instrumental; an engine that claims nothing else is asked
-# for its own kind without SMOKE_KIND.
+# for its own kind without SMOKE_KIND. An engine that serves `decision` is
+# asked one choice and one yes/no question about one state at /v1/systemone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TOOL="${CONTAINER_TOOL:-$(command -v docker >/dev/null 2>&1 && echo docker || echo podman)}"
@@ -40,6 +43,7 @@ case " $SERVES " in
   *" speech "*) KIND=speech ;;
   *" transcription "*) KIND=transcription ;;
   *" music "*) KIND=music ;;
+  *" decision "*) KIND=decision ;;
   *) KIND=none ;;
 esac
 ENGINE=$(py 'e["engine"]')
@@ -60,6 +64,8 @@ case "$KIND" in
   transcription) DEFAULT_MODEL=openai/whisper-large-v3-turbo ;;
   music) DEFAULT_MODEL=MiniMaxAI/MiniMax-Music3
          [ "$ENGINE" = ace-step ] && DEFAULT_MODEL=ACE-Music/Ace-Step1.5 ;;
+  decision) DEFAULT_MODEL=Cloudflare/clef-flash
+            [ "$ENGINE" = laya ] && DEFAULT_MODEL=convaiinnovations/laya ;;
   *) DEFAULT_MODEL= ;;
 esac
 # vLLM-Omni's speech and music models run as two stages, and each takes its
@@ -128,8 +134,12 @@ for ((i=0; i<TIMEOUT; i+=5)); do
 done
 curl -fsS "http://127.0.0.1:$PORT$READY" >/dev/null || { echo "timeout"; "$TOOL" logs "$NAME" | tail -100; exit 1; }
 
-echo "== /v1/models"
-curl -fsS "http://127.0.0.1:$PORT/v1/models" | python3 -m json.tool | head -20
+# An engine that declares no models endpoint has none (laya-serve).
+MODELS_PATH=$(py 'e["runtime"].get("models_endpoint","")')
+if [ -n "$MODELS_PATH" ]; then
+  echo "== $MODELS_PATH"
+  curl -fsS "http://127.0.0.1:$PORT$MODELS_PATH" | python3 -m json.tool | head -20
+fi
 case "$KIND" in
 chat)
   echo "== chat completion"
@@ -237,6 +247,14 @@ music)
   fi
   [ "$(head -c 4 "$WAV")" = RIFF ] || { echo "not a WAV"; head -c 300 "$WAV"; exit 1; }
   echo "$(stat -c %s "$WAV") bytes of WAV after $((SECONDS - T0))s"; rm -f "$WAV"
+  ;;
+decision)
+  # One state, two questions in one request: a choice among three and a
+  # yes/no statement. The answer is probabilities, nothing generated.
+  echo "== decision ($MODEL)"
+  curl -fsS "http://127.0.0.1:$PORT/v1/systemone" -H 'Content-Type: application/json' \
+    -d "{\"model\":\"$MODEL\",\"state\":\"I loved this film, a joy from start to finish.\",\"questions\":{\"kind\":{\"type\":\"choice\",\"instructions\":\"What is this text?\",\"criteria\":{\"review\":\"a film review\",\"recipe\":\"a recipe\",\"news\":\"a news report\"}},\"positive\":{\"type\":\"noul\",\"instructions\":\"The review is positive.\"}}}" \
+    | python3 -c 'import json,sys; a=json.load(sys.stdin)["answers"]; print("choice:", a["kind"]["choice"], a["kind"]["probabilities"]); print("noul:", a["positive"]["noul"])'
   ;;
 *)
   echo "== no request sent: this script has none for an engine that serves $SERVES"
