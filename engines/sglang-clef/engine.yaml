@@ -1,0 +1,101 @@
+schema_version: "1"
+engine: sglang
+variant: clef
+description: >-
+  SGLang 1.0 from the image the SGLang project publishes, for System 1
+  decision models: a Clef checkpoint answers typed questions about a state
+  with probabilities at `POST /v1/systemone`, in one forward pass and without
+  generating text.
+# A variant of `sglang`, so it is launched as SGLang's language server, which
+# is what serves /v1/systemone. SGLang recognises a Clef checkpoint by its
+# `joint_head_config.json` and switches itself to its decision mode ("Clef
+# joint schema head detected: serving /v1/systemone decisions in embedding mode
+# without radix cache, chunked prefill, or CUDA graphs"); nothing in the launch
+# asks for it.
+#
+# Why a variant at all. The project's own `lmsysorg/sglang:dev-clef` image was
+# the first to carry /v1/systemone, and the trial on 2026-12-10 ran on it; the
+# 1.0.0 release carries the same endpoint, and Clef-Flash answers on it (run
+# below). This variant pins that release so a recipe for a decision model has
+# an engine that claims `decision` and nothing else. `sglang/default` (0.5.23)
+# also answered /v1/systemone with Clef-Flash on 2026-12-11, but it is a chat
+# engine and its spec does not claim the kind.
+image: docker.io/lmsysorg/sglang
+tag: v1.0.0-cu130
+version: 0.1.0
+legacy_tags: []
+# The tag is a multi-platform index; only the arm64 half has been run.
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+build: {external: true}
+
+sources:
+  sglang:
+    image: docker.io/lmsysorg/sglang@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+
+runtime:
+  python: "3.12"
+  # Writable by the operator, whom Spark Pulse runs the engine as.
+  workdir: /tmp
+  # `--enable-metrics` is what makes SGLang serve /metrics at all.
+  serve: python3 -m sglang.launch_server --enable-metrics
+  model_arg: --model-path
+  readiness: /health
+  models_endpoint: /v1/models
+  metrics: /metrics
+  ports: {api: 30000}
+  cache_mounts: [~/.cache/huggingface]
+  env:
+    # The control plane decides where model bytes come from: a deploy is
+    # refused until the repository is in the catalogue.
+    HF_HUB_OFFLINE: "1"
+  container:
+    privileged: false
+    ipc_host: true
+    network_host: true
+    shm_size_gb: 32
+    keepalive: sleep infinity
+  # One node. A decision model is small, and a second node would add a network
+  # hop to every answer; a busier service runs another copy instead.
+  multi_node:
+    style: none
+  param_flags:
+    port: --port
+    host: --host
+    gpu_memory_utilization: --mem-fraction-static
+    max_model_len: --context-length
+    max_num_seqs: --max-running-requests
+
+# What a client has to know, which no recipe can set for it:
+#   - `POST /v1/systemone`, a JSON body: `model`, `state` (text, a JSON value,
+#     or a list of texts) and `questions`, a map of names to questions. A
+#     question has `type` and `instructions`; `choice` also has `criteria`, a
+#     map of option keys to descriptions, and `score` has `criteria`, a list of
+#     levels from lowest to highest. `noul` is a yes/no statement and has none.
+#   - The answer is `answers`, the same names: `{"type": "noul", "noul": p}`
+#     with p the probability that the statement holds; `{"type": "choice",
+#     "choice": key, "confidence": c, "probabilities": {key: p}}`;
+#     `{"type": "score", "score": s, "confidence": c, "legend": {...},
+#     "probabilities": {level: p}}`. `usage.output_tokens` is 0: nothing is
+#     generated. Several questions about one state are one request and one
+#     forward pass over the state.
+#   - Clef's probabilities are calibrated as they come: on the 2026-12-10 set
+#     of 540 scored questions Clef-Flash's expected calibration error was
+#     0.037 before any fitting, 0.024 after a per-type temperature.
+#   - The decision mode has no radix cache, chunked prefill or CUDA graphs:
+#     SGLang turns them off for it.
+capabilities: {mods: false, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [decision]}
+verified:
+  - {nodes: 1, tp: 1, model: Cloudflare/clef-flash, date: "2026-12-10",
+     notes: "GB10, the project's lmsysorg/sglang:dev-clef image (digest
+     73a6d2c9) started by hand, --mem-fraction-static 0.35 --context-length
+     8192: ready in 155 s, 39 GiB GPU process. 790 questions of five public
+     sets and 40 Russian ones, no error; accuracy 0.891 on the 540 scored,
+     one question 93 ms and ten about one state 189 ms (p50, over the LAN)."}
+  - {nodes: 1, tp: 1, model: Cloudflare/clef-flash, date: "2026-12-11",
+     notes: "GB10, this image (1.0.0, digest 02dea624) started by hand as the
+     node's user from /tmp, same fractions: ready in 165 s; SGLang detected the
+     Clef head; a noul and a three-way choice about one Russian review
+     answered at /v1/systemone (0.96 positive, 0.97 Russian); /metrics
+     served. scripts/smoke-test.sh with --mem-fraction-static 0.35 passed
+     (choice 0.98 review, noul 0.94)."}

@@ -8,7 +8,7 @@ name: publish-index
 
 on:
   workflow_run:
-    workflows: [build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-sglang, build-llama-cpp, build-tensorfold]
+    workflows: [build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold]
     types: [completed]
     branches: [main]
   workflow_dispatch:

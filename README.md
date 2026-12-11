@@ -42,6 +42,8 @@ index and pulls by digest.
 | `engines/sglang-diffusion` | `docker.io/lmsysorg/sglang` (tag `v1.0.0-cu130`) | SGLang Diffusion, the SGLang project's own image; serves image and video models through the OpenAI images and videos APIs (external) |
 | `engines/vllm-omni` | `docker.io/vllm/vllm-omni` | vLLM-Omni, the vLLM project's own image; serves image and video models through the OpenAI images and videos APIs, and speech and music models through the OpenAI speech API (external) |
 | `engines/vllm-omni-voxcpm` | `.../spark-pulse-engine/vllm-omni-voxcpm` | The `vllm-omni` image plus OpenBMB's `voxcpm` package, which VoxCPM2 needs and the published image does not carry |
+| `engines/sglang-clef` | `docker.io/lmsysorg/sglang` (tag `v1.0.0-cu130`) | SGLang 1.0 from the SGLang project's own image, for System 1 decision models: a Clef checkpoint answers typed questions with probabilities at `POST /v1/systemone` |
+| `engines/laya` | `.../spark-pulse-engine/laya` | [Laya](https://huggingface.co/convaiinnovations/laya)'s decision server (Apache-2.0), the `laya` package on NGC PyTorch: a small encoder answering typed questions with probabilities at a Jev-compatible `POST /v1/systemone` |
 | `engines/ace-step` | `.../spark-pulse-engine/ace-step` | [ACE-Step 1.5](https://github.com/ACE-Music/ACE-Step-1.5)'s API server (MIT), built from its source on NGC PyTorch: songs with vocals and instrumentals through its own REST API of jobs |
 | `engines/llama-cpp` | `.../spark-pulse-engine/llama-cpp` | llama.cpp's `llama-server`, built from source with CUDA 13 kernels for `sm_121` only |
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
@@ -69,7 +71,7 @@ scripts/inventory.py           engines/*/engine.yaml -> index.yaml
 scripts/build.sh               local build helper
 scripts/smoke-test.sh          run on a Spark: idle container, exec serve, probe readiness
 scripts/resolve_digests.py     ask each registry what is actually published
-.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-sglang, build-llama-cpp, build-tensorfold, publish-index
+.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold, publish-index
 ```
 
 ## Engines we build, and engines we point at
@@ -131,7 +133,7 @@ from the spec alone and takes to serve chat:
 
 - `capabilities.serves` lists the kinds of workload the image is launched
   for, in the vocabulary of a recipe's `serves` (`chat`, `embedding`, `image`,
-  `video`, `speech`, `transcription`, `music`). Listed, it is exactly what the engine claims, in place
+  `video`, `speech`, `transcription`, `music`, `decision`). Listed, it is exactly what the engine claims, in place
   of what its renderer claims; absent, nothing changes. A kind is claimed
   once it has been launched from the image, so `validate.py` refuses the
   field on a spec with nothing under `verified`.
