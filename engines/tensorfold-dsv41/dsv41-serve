@@ -1,0 +1,137 @@
+#!/bin/bash
+# dsv41-serve: DeepSeek-V4.1-Flash on TensorFold's dsv41 build as a spark-pulse engine, on exactly two nodes.
+#
+# spark-pulse renders one serve line for every rank:
+#   dsv41-serve <pack snapshot> --host H --port P --context C --parallel N --tp 2 --rank R --master IP --master-port PORT
+#               --engram <repo id> [--streams S] [--round-rows R] [--window W] [server flags]
+# Rank 0 is `tensorfold-native serve` told about the other rank through TF_TP_* variables; rank 1 is `tf-dsv41-lanes`.
+#
+# What a rank loads is made here at its first start and kept under DSV41_STATE (a mounted cache folder):
+#   model/          links to the pack's small files and its vision shard, and the engine's chat template
+#   rank-cache/     this node's weight file, written from the pack by tf-dsv41-rank-cache (about 106 GB, minutes)
+#   dsv41_token_map.json, engram/ (links to shards 47 and 48 of the original checkpoint), nv/ (CUDA's cache)
+# The pack is an EXL3 pack with TensorFold's tensor names (mtp.2.markov_head.embed/head, F32 Engram q/k), found in
+# the Hugging Face cache; --engram names the original checkpoint whose shards 47 and 48 are in that cache too.
+set -euo pipefail
+E=/opt/dsv41
+say() { echo "dsv41-serve: $*" >&2; }
+die() { say "$*"; exit 2; }
+
+[ "${1:-}" = serve ] && shift
+SNAP=; [ $# -gt 0 ] && [ "${1#--}" = "$1" ] && { SNAP=$1; shift; }
+HOST=0.0.0.0; PORT=8000; CONTEXT=524288; PARALLEL=4; TP=1; RANK=0; MASTER=; MASTER_PORT=29780; ENGRAM=
+STREAMS=${TF_DS_STREAMS:-4}; ROUND_ROWS=${TF_DS_ROUND_ROWS:-16}; WINDOW=${TF_DS_WINDOW:-1048576}; REST=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --host) HOST=$2; shift 2 ;;
+    --port) PORT=$2; shift 2 ;;
+    --context) CONTEXT=$2; shift 2 ;;
+    --parallel) PARALLEL=$2; shift 2 ;;
+    --tp) TP=$2; shift 2 ;;
+    --rank) RANK=$2; shift 2 ;;
+    --master) MASTER=$2; shift 2 ;;
+    --master-port) MASTER_PORT=$2; shift 2 ;;
+    --engram) ENGRAM=$2; shift 2 ;;
+    --streams) STREAMS=$2; shift 2 ;;
+    --round-rows) ROUND_ROWS=$2; shift 2 ;;
+    --window) WINDOW=$2; shift 2 ;;
+    *) REST+=("$1"); shift ;;
+  esac
+done
+[ "$TP" = 2 ] && [ -n "$MASTER" ] || die "this build serves on exactly two nodes (got --tp $TP, --master '$MASTER')"
+[ -n "$SNAP" ] && [ -s "$SNAP/config.json" ] && [ -s "$SNAP/model.safetensors.index.json" ] ||
+  die "the first argument must be the pack's snapshot folder in the Hugging Face cache (got '$SNAP')"
+[ -n "$ENGRAM" ] || die "--engram <repo id> is required: the original checkpoint whose shards 47 and 48 hold the Engram tables"
+SNAP=$(cd "$SNAP" && pwd)
+HUB=${HF_HOME:-$HOME/.cache/huggingface}/hub
+
+# --- this pack's state folder -----------------------------------------------------------------------------------------
+key=$(echo "$SNAP" | sed -E 's|.*/models--([^/]+)/snapshots/([0-9a-f]{12})[0-9a-f]*$|\1-\2|'); [ "$key" != "$SNAP" ] || key=$(basename "$SNAP")
+S=${DSV41_STATE:-$HOME/.cache/tensorfold-dsv41}/$key
+mkdir -p "$S/model" "$S/rank-cache" "$S/engram" "$S/nv"
+
+vision=$(grep -oE '"(vision|aligner|image_(start|newline|end))[^"]*": *"[^"]+"' "$SNAP/model.safetensors.index.json" | sed 's/.*: *"//; s/"$//' | sort -u)
+[ -n "$vision" ] || die "the pack's index names no vision tower file"
+for f in config.json tokenizer.json tokenizer_config.json model.safetensors.index.json $vision; do
+  [ -s "$SNAP/$f" ] || die "the pack lacks $f"
+  ln -sfn "$SNAP/$f" "$S/model/$f"
+done
+cp "$E/chat/chat_template.jinja" "$S/model/chat_template.jinja"     # the server's template; the pack's own is a reference
+
+if ! ls "$S/rank-cache/rank${RANK}of2-"*.bin >/dev/null 2>&1; then
+  missing=$(python3 - "$SNAP" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+print(" ".join(sorted(f for f in set(json.load(open(d + "/model.safetensors.index.json"))["weight_map"].values()) if not os.path.isfile(d + "/" + f))[:5]))
+PY
+)
+  [ -z "$missing" ] || die "rank $RANK has no weight file yet and the pack is not whole in the cache (missing: $missing ...)"
+  say "rank $RANK: writing this node's weight file from the pack into $S/rank-cache (about 106 GB, several minutes, once)"
+  rm -f "$S/rank-cache/.rank${RANK}of2.partial"
+  "$E/engine/tf-dsv41-rank-cache" "$SNAP" "$S/rank-cache" "$RANK" 2 >&2
+fi
+[ -s "$S/dsv41_token_map.json" ] || { python3 "$E/engine/make_token_map.py" "$SNAP" "$S/dsv41_token_map.json.tmp" >&2 && mv "$S/dsv41_token_map.json.tmp" "$S/dsv41_token_map.json"; }
+
+for f in model-00047-of-00048.safetensors model-00048-of-00048.safetensors; do
+  src=$(ls "$HUB/models--${ENGRAM//\//--}"/snapshots/*/"$f" 2>/dev/null | head -n 1 || true)
+  [ -n "$src" ] && [ -s "$src" ] || die "$f of $ENGRAM is not in the Hugging Face cache on this node: download those two shards of it (189 GiB)"
+  ln -sfn "$src" "$S/engram/$f"
+done
+
+# --- the link ---------------------------------------------------------------------------------------------------------
+# Every RDMA device with a RoCE v2 address made from an IPv4 one is a candidate; the device on the master's /24 goes
+# first and gives the GID index and NCCL's socket interface. TF_RDMA_DEVICES, TF_RDMA_GID_INDEX and
+# NCCL_SOCKET_IFNAME, when set, are taken as they are.
+if [ -z "${TF_RDMA_DEVICES:-}" ] || [ -z "${TF_RDMA_GID_INDEX:-}" ] || [ -z "${NCCL_SOCKET_IFNAME:-}" ]; then
+  want=$(printf '%02x%02x:%02x' ${MASTER//./ } 2>/dev/null | cut -c1-7)      # the master's first three octets, as a GID shows them
+  first=; rest=; gidx=; nif=
+  for p in /sys/class/infiniband/*/ports/1; do
+    [ -d "$p" ] || continue
+    d=$(basename "$(dirname "$(dirname "$p")")")
+    for g in "$p"/gids/*; do
+      i=$(basename "$g"); a=$(cat "$g" 2>/dev/null || true)
+      case "$a" in 0000:0000:0000:0000:0000:ffff:*) ;; *) continue ;; esac
+      [ "$(cat "$p/gid_attrs/types/$i" 2>/dev/null || true)" = "RoCE v2" ] || continue
+      if [ "${a:30:7}" = "$want" ]; then first=$d; gidx=$i; nif=$(cat "$p/gid_attrs/ndevs/$i" 2>/dev/null || true)
+      else case ",$rest," in *",$d,"*) ;; *) rest=${rest:+$rest,}$d; [ -n "$gidx" ] || gidx=$i ;; esac; fi
+      break
+    done
+  done
+  [ -n "$first" ] || die "no RDMA device has a RoCE v2 address on the master's network ($MASTER): set TF_RDMA_DEVICES, TF_RDMA_GID_INDEX and NCCL_SOCKET_IFNAME"
+  rest=$(echo ",$rest," | sed "s/,$first,/,/; s/^,//; s/,$//")
+  : "${TF_RDMA_DEVICES:=$first${rest:+,$rest}}" "${TF_RDMA_GID_INDEX:=$gidx}" "${NCCL_SOCKET_IFNAME:=$nif}"
+fi
+say "rank $RANK of $TP: devices $TF_RDMA_DEVICES, GID index $TF_RDMA_GID_INDEX, interface $NCCL_SOCKET_IFNAME; state $S"
+
+# --- CUDA's forward-compatibility libraries --------------------------------------------------------------------------------
+# The kit's kernels are built with the base image's CUDA. When the host's driver is older than the libcuda the base
+# carries in /usr/local/cuda/compat, that copy is put first, as NVIDIA's own containers do; a newer host keeps its own.
+compat=$(ls /usr/local/cuda/compat/libcuda.so.*.* 2>/dev/null | head -n 1 | sed 's/.*libcuda\.so\.//')
+host=$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' /proc/driver/nvidia/version 2>/dev/null | head -n 1 || true)
+if [ -n "$compat" ] && [ -n "$host" ] && [ "$(printf '%s\n%s\n' "$host" "$compat" | sort -V | tail -n 1)" != "$host" ]; then
+  export LD_LIBRARY_PATH=/usr/local/cuda/compat${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+  say "host driver $host is older than the image's libcuda $compat: using /usr/local/cuda/compat"
+fi
+
+# --- both ranks: the shape, the served switches and the link ----------------------------------------------------------
+export TF_RDMA_DEVICES TF_RDMA_GID_INDEX NCCL_SOCKET_IFNAME NCCL_IB_HCA=$TF_RDMA_DEVICES NCCL_IB_GID_INDEX=$TF_RDMA_GID_INDEX
+export TF_DS_STREAMS=$STREAMS TF_DS_ROUND_ROWS=$ROUND_ROWS TF_DS_WINDOW=$WINDOW TF_DS_RDMA_KERNELS=$E/engine/rdma_gather.fatbin
+export CUDA_CACHE_PATH=${CUDA_CACHE_PATH:-$S/nv}
+: "${TF_DS_GRAPHS:=1}" "${TF_DS_HC_SIDE:=1}" "${TF_DS_L2_PREFETCH:=1}" "${TF_DS_ENGRAM_AIO:=1}" "${TF_DS_REPLAY_FLOOR:=1}" "${TF_DS_IDX_SPLIT:=8192}"
+: "${TENSORFOLD_PLAIN_SPECIALS:=1}" "${TENSORFOLD_GRAMMAR_LIB:=$E/kit/grammar/libtfgrammar.so}" "${TENSORFOLD_SSE_KEEPALIVE:=15}"
+: "${TENSORFOLD_STATS_EVERY:=60}" "${TF_DS_PROMPT_ALIAS:=1}"
+export TF_DS_GRAPHS TF_DS_HC_SIDE TF_DS_L2_PREFETCH TF_DS_ENGRAM_AIO TF_DS_REPLAY_FLOOR TF_DS_IDX_SPLIT TENSORFOLD_PLAIN_SPECIALS \
+       TENSORFOLD_GRAMMAR_LIB TENSORFOLD_SSE_KEEPALIVE TENSORFOLD_STATS_EVERY TF_DS_PROMPT_ALIAS
+
+if [ "$RANK" != 0 ]; then
+  exec "$E/engine/tf-dsv41-lanes" "$S/model" "$S/rank-cache" "$RANK" "$TP" "$MASTER" "$MASTER_PORT" "$E/kit" \
+    --pool "$WINDOW" --context "$CONTEXT" --streams "$STREAMS" --round-rows "$ROUND_ROWS" --engram "$S/engram" \
+    --token-map "$S/dsv41_token_map.json" --graphs 1 --side 1 --prefetch 1 --aio 1 \
+    --rdma "$TF_RDMA_DEVICES" --rdma-kernels "$E/engine/rdma_gather.fatbin"
+fi
+export TF_TP_WORLD=$TP TF_TP_MASTER=$MASTER TF_TP_PORT=$MASTER_PORT TF_DS_RANK_CACHE=$S/rank-cache TF_DS_KIT=$E/kit \
+       TENSORFOLD_CUDA_KERNELS=$E/kit/aot TF_DS_ENGRAM=$S/engram TF_DS_TOKEN_MAP=$S/dsv41_token_map.json
+# shellcheck disable=SC2086
+exec "$E/engine/tensorfold-native" serve "$S/model" --host "$HOST" --port "$PORT" --context "$CONTEXT" --parallel "$PARALLEL" \
+  ${DSV41_SERVER_FLAGS:---thinking --max-tokens 32768 --temperature 1.0 --top-p 0.95 --top-k 20} --prompt-cache-gib "${DSV41_PROMPT_CACHE_GIB:-2}" \
+  "${REST[@]}" --backend cuda

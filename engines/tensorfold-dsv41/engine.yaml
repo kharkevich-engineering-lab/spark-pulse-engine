@@ -1,0 +1,96 @@
+schema_version: "1"
+engine: tensorfold
+variant: dsv41
+description: >-
+  TensorFold's Zig engine for DeepSeek-V4.1-Flash (the dsv41 family of
+  bertholomus/TensorFold), built from source: EXL3 packs of the 1017 and 1214
+  checkpoints as two tensor-parallel ranks across two GB10 over RoCE, with
+  DSpark drafting, vision and the Engram tables read from the original
+  checkpoint's shards. Two nodes only.
+image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/tensorfold-dsv41
+version: 0.1.0
+arch: [linux/arm64]
+gpu_arch: ["12.1a"]
+
+sources:
+  # CUDA 13.3, the toolkit the kit's kernels were built with. The engine is a
+  # static binary: of the runtime image it opens cuBLAS and NCCL (2.30.7).
+  build: {image: "nvidia/cuda:13.3.1-devel-ubuntu24.04"}
+  runtime: {image: "nvidia/cuda:13.3.1-runtime-ubuntu24.04"}
+  # Branch deepseek-v41-zig-tp2 at the commit the recipe below names in its
+  # ENGINE_COMMIT (v0.7.5). One source change is made in the Dockerfile: the
+  # RDMA ring's GID index, a literal 5 upstream, is read from TF_RDMA_GID_INDEX.
+  tensorfold:
+    repo: https://github.com/bertholomus/TensorFold.git
+    ref: e100ee8b1d806a9f516d7a01cbcbf06ae98d77e1
+  # The kernel kit (AOT Triton kernels, EXL3 cubins, grammar library) and the
+  # server's chat template, at v0.7.5.
+  recipe:
+    repo: https://github.com/bertholomus/deepseek-v4.1-tensorfold-tp2-2xgb10.git
+    ref: 2f252f4a6c254242c374a40f38d7e5cb979db862
+  # The kit's five files git does not hold (four RoPE tables, the image
+  # routing bias), from the author's copy of the kit; kit/verify_kit.sh checks
+  # every kit file against kit/MANIFEST during the build.
+  kit:
+    repo: https://huggingface.co/bertholomus/DeepSeek-V4.1-Flash-TensorFold-TP2-2xGB10
+    ref: 28550e066c262cfe9acd3655866f90b2415c6765
+  zig: {version: "0.17.0"}
+  # The token map (made once a pack) and the engine's image-decoding child.
+  tokenizers: {version: "0.23.1"}
+  pillow: {version: "12.3.0"}
+
+build_args:
+  ZIG_SHA256: 9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8
+
+runtime:
+  workdir: /workspace
+  # The image's start script. At a rank's first start with a pack it writes
+  # that node's weight file from the pack (about 106 GB, several minutes) into
+  # ~/.cache/tensorfold-dsv41 and links the Engram shards; later starts load
+  # what is there. It finds the RoCE devices, the GID index and NCCL's
+  # interface from the master address; TF_RDMA_DEVICES, TF_RDMA_GID_INDEX and
+  # NCCL_SOCKET_IFNAME override that. A host whose driver is older than the
+  # image's libcuda gets the image's forward-compatibility copy.
+  serve: /opt/dsv41/bin/dsv41-serve
+  # The pack's snapshot folder. A recipe also passes
+  # `--engram <the original checkpoint's repo id>`: shards 47 and 48 of it
+  # must be in the Hugging Face cache on both nodes.
+  model_arg: snapshot
+  readiness: /health
+  models_endpoint: /v1/models
+  metrics: /metrics
+  ports: {api: 8000, rendezvous: 29780}
+  cache_mounts: [~/.cache/huggingface, ~/.cache/tensorfold-dsv41]
+  env:
+    HF_HOME: /home/spark/.cache/huggingface
+    HF_HUB_OFFLINE: "1"
+  container:
+    privileged: false
+    ipc_host: true
+    network_host: true
+    devices: [/dev/infiniband]
+    cap_add: [IPC_LOCK]
+    ulimits: {memlock: "-1", stack: "67108864"}
+    keepalive: sleep infinity
+  multi_node:
+    style: tensorfold
+  param_flags:
+    port: --port
+    host: --host
+    max_model_len: --context
+    max_num_seqs: --parallel
+
+capabilities: {mods: false, pr_mods: false, solo: false, cluster: true, mesh: false}
+verified:
+  - {nodes: 2, tp: 2, model: nixlab/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw, date: "2026-12-14",
+     notes: "Two GB10 over the ConnectX link (host driver 580.178), an image
+     built on the node from this Dockerfile and these pins, weight files
+     already made; ready in 38 s, 67 to 68 tok/s single stream on long answers
+     and 90 on code at a 524,288-token window with 4 streams, 6 GiB left on a
+     node; one tool call and three parallel ones, 8 of 8 PNG images and a
+     JPEG."}
+  - {nodes: 2, tp: 2, model: Marker689/DeepSeek-V4.1-Flash-1017-EXL3-EAQ-v1-2.9-bpw-Abliterated, date: "2026-12-14",
+     notes: "Same setup on the first image of this variant (PyTorch base, same
+     engine build), first start with the whole pack in the cache: both
+     weight files written and the model ready in 372 s; 76 tok/s over 700
+     tokens, tool call, 8 of 8 images."}

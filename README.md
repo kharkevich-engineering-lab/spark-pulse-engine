@@ -49,6 +49,7 @@ index and pulls by digest.
 | `engines/llama-cpp-prism` | `.../spark-pulse-engine/llama-cpp-prism` | The same build from [PrismML's llama.cpp fork](https://github.com/PrismML-Eng/llama.cpp) (branch `prism`), which is the only one that runs the `PQ2_0`/`PTQ1_0` ternary GGUFs |
 | `engines/tensorfold` | `.../spark-pulse-engine/tensorfold` | [TensorFold](https://github.com/ashhart/TensorFold)'s `tensorfold-native`, from its pinned Linux aarch64 release archive plus NCCL and verbs; one GB10 or two tensor-parallel ranks |
 | `engines/tensorfold-v1-3-10` | `.../spark-pulse-engine/tensorfold-v1-3-10` | The same build at TensorFold 1.3.10, for Nemotron 3.5 Super VL and GLM-5.3 Flash; Qwen3.8 Flash Next does not load on it, so it is a variant beside the default rather than its next version. Two nodes need a shared rank key file |
+| `engines/tensorfold-dsv41` | `.../spark-pulse-engine/tensorfold-dsv41` | The dsv41 family of [bertholomus/TensorFold](https://github.com/bertholomus/TensorFold)'s Zig engine, compiled from source at a pinned commit with its kernel kit: EXL3 packs of DeepSeek-V4.1-Flash (1017 and 1214) as two tensor-parallel ranks on two GB10. Its start script writes each node's weight file from the pack at the first start and finds the RoCE devices and GID index itself; a recipe names the original checkpoint for the Engram shards with `--engram` |
 | `engines/trtllm` | `nvcr.io/nvidia/tensorrt-llm/release` | TensorRT-LLM, NVIDIA's own DGX Spark release image (external) |
 | `engines/modular-max` | `docker.io/modular/max-nvidia-full` | Modular MAX, `max serve` (external) |
 | `engines/atlas` | `docker.io/azeezish/atlas-gb10` | Atlas, a pure-Rust server, from the image its quick-start publishes (external) |
@@ -71,7 +72,7 @@ scripts/inventory.py           engines/*/engine.yaml -> index.yaml
 scripts/build.sh               local build helper
 scripts/smoke-test.sh          run on a Spark: idle container, exec serve, probe readiness
 scripts/resolve_digests.py     ask each registry what is actually published
-.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold, publish-index
+.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold, build-tensorfold-dsv41, publish-index
 ```
 
 ## Engines we build, and engines we point at
