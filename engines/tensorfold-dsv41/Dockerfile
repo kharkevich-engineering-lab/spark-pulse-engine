@@ -44,13 +44,18 @@ RUN set -eu; \
     [ "$(git -C recipe rev-parse HEAD)" = "$RECIPE_REF" ]; \
     for f in rope-plain-cos.f32 rope-plain-sin.f32 rope-compressed-cos.f32 rope-compressed-sin.f32 vision/gate_bias_vl.safetensors; do \
       curl -fsSL -o "recipe/kit/$f" "$KIT_REPO/resolve/$KIT_REF/kit/$f"; done
-# The one source change: the RDMA ring's GID index was the literal 5 (where the author's link has its RoCE v2
+# The first of two source changes: the RDMA ring's GID index was the literal 5 (where the author's link has its RoCE v2
 # address); it is now TF_RDMA_GID_INDEX, 5 when unset. The count guards against a silent no-op on another commit.
 RUN set -eu; cd src; \
     n=$(grep -rl '\.gid_index = 5 }' zig/src/families/dsv41/layer_main.zig zig/src/families/dsv41/model.zig | wc -l); [ "$n" = 2 ]; \
     sed -i 's/\.gid_index = 5 }/.gid_index = if (std.c.getenv("TF_RDMA_GID_INDEX")) |v| (std.fmt.parseInt(u8, std.mem.span(v), 10) catch 5) else 5 }/g' \
       zig/src/families/dsv41/layer_main.zig zig/src/families/dsv41/model.zig; \
     [ "$(grep -c 'TF_RDMA_GID_INDEX' zig/src/families/dsv41/layer_main.zig zig/src/families/dsv41/model.zig | awk -F: '{s+=$2} END {print s}')" = 3 ]
+# The second: the rank cache widened only F16 tensors to F32, and nixlab's Obliterated pack keeps the Engram q/k weights
+# in BF16 (UnsupportedConversion). A BF16 value is the upper half of the F32 one, so the widening is exact.
+RUN set -eu; cd src; f=zig/src/families/dsv41/checkpoint.zig; \
+    sed -i 's/^\( *\)if (from == \.f16 and k\.dtype\.? == \.f32) return widenHalf(t\.bytes, out);$/&\n\1if (from == .bf16 and k.dtype.? == .f32) {\n\1    for (0..t.bytes.len \/ 2) |i| std.mem.writeInt(u32, out[4 * i ..][0..4], @as(u32, std.mem.readInt(u16, t.bytes[2 * i ..][0..2], .little)) << 16, .little);\n\1    return;\n\1}/' "$f"; \
+    [ "$(grep -c 'from == \.bf16' "$f")" = 1 ]
 RUN --network=none set -eu; cd src; \
     HOME=/tmp ZIG_GLOBAL_CACHE_DIR=/tmp/zig-cache /b/zig/zig build install native \
       -Dtarget=aarch64-linux-gnu.2.28 -Doptimize=ReleaseFast -Dnvcc=/usr/local/cuda/bin/nvcc -Dsm=121; \

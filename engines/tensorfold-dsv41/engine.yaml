@@ -8,7 +8,7 @@ description: >-
   DSpark drafting, vision and the Engram tables read from the original
   checkpoint's shards. Two nodes only.
 image: ghcr.io/kharkevich-engineering-lab/spark-pulse-engine/tensorfold-dsv41
-version: 0.1.0
+version: 0.1.1
 arch: [linux/arm64]
 gpu_arch: ["12.1a"]
 
@@ -18,8 +18,9 @@ sources:
   build: {image: "nvidia/cuda:13.3.1-devel-ubuntu24.04"}
   runtime: {image: "nvidia/cuda:13.3.1-runtime-ubuntu24.04"}
   # Branch deepseek-v41-zig-tp2 at the commit the recipe below names in its
-  # ENGINE_COMMIT (v0.7.5). One source change is made in the Dockerfile: the
-  # RDMA ring's GID index, a literal 5 upstream, is read from TF_RDMA_GID_INDEX.
+  # ENGINE_COMMIT (v0.7.5). Two source changes are made in the Dockerfile:
+  # the RDMA ring's GID index, a literal 5 upstream, is read from
+  # TF_RDMA_GID_INDEX, and BF16 tensors are widened to F32 as F16 ones are.
   tensorfold:
     repo: https://github.com/bertholomus/TensorFold.git
     ref: e100ee8b1d806a9f516d7a01cbcbf06ae98d77e1
@@ -82,6 +83,12 @@ runtime:
 
 capabilities: {mods: false, pr_mods: false, solo: false, cluster: true, mesh: false}
 verified:
+  - {nodes: 2, tp: 2, model: nixlab/DeepSeek-V4.1-Flash-1214-Obliterated-EXL3-2.9bpw, date: "2026-12-16",
+     notes: "0.1.1 built on the node from this Dockerfile. The pack keeps the
+     Engram q/k weights in BF16, which 0.1.0 refused (UnsupportedConversion);
+     first start, both weight files written, ready in 337 s. Text, one tool
+     call and three parallel ones, 8 of 8 images, 58 to 62 tok/s on prose and
+     78 to 116 on code."}
   - {nodes: 2, tp: 2, model: nixlab/DeepSeek-V4.1-Flash-1214-EXL3-2.9bpw, date: "2026-12-14",
      notes: "Two GB10 over the ConnectX link (host driver 580.178), an image
      built on the node from this Dockerfile and these pins, weight files
