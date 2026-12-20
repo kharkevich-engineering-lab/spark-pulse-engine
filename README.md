@@ -38,6 +38,7 @@ index and pulls by digest.
 | `engines/vllm-b12x` | `.../spark-pulse-engine/vllm-b12x` | vLLM from the local-inference-lab fork plus B12X kernels |
 | `engines/vllm-qwen4` | `docker.io/vllm/vllm-openai` (tag `qwen4`) | vLLM with the Qwen4 MoE model class, the vLLM project's own image for it (external) |
 | `engines/vllm-gigachat4` | `.../spark-pulse-engine/vllm-gigachat4` | The `vllm` image plus the open vLLM pull request [#69762](https://github.com/vllm-project/vllm/pull/69762) that adds GigaChat4, applied to the installed package; to be removed when a vLLM release carries the model |
+| `engines/vllm-muse-glimmer` | `.../spark-pulse-engine/vllm-muse-glimmer` | The `vllm` image plus the open vLLM pull request [#75696](https://github.com/vllm-project/vllm/pull/75696) that adds Muse Glimmer 1.5, placed into the installed package; to be removed when a vLLM release carries the model |
 | `engines/sglang` | `.../spark-pulse-engine/sglang` | SGLang, wrapping the upstream cu130 image |
 | `engines/sglang-diffusion` | `docker.io/lmsysorg/sglang` (tag `v1.0.0-cu130`) | SGLang Diffusion, the SGLang project's own image; serves image and video models through the OpenAI images and videos APIs (external) |
 | `engines/vllm-omni` | `docker.io/vllm/vllm-omni` | vLLM-Omni, the vLLM project's own image; serves image and video models through the OpenAI images and videos APIs, and speech and music models through the OpenAI speech API (external) |
@@ -72,7 +73,7 @@ scripts/inventory.py           engines/*/engine.yaml -> index.yaml
 scripts/build.sh               local build helper
 scripts/smoke-test.sh          run on a Spark: idle container, exec serve, probe readiness
 scripts/resolve_digests.py     ask each registry what is actually published
-.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold, build-tensorfold-dsv41, publish-index
+.github/workflows/             validate, build-vllm, build-vllm-gigachat4, build-vllm-muse-glimmer, build-vllm-omni-voxcpm, build-ace-step, build-laya, build-sglang, build-llama-cpp, build-tensorfold, build-tensorfold-dsv41, publish-index
 ```
 
 ## Engines we build, and engines we point at
