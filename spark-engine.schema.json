@@ -109,6 +109,50 @@
         ]
       }
     },
+    "artifacts": {
+      "type": "object",
+      "description": "The engine as a download, for a platform that pulls no image: a Mac runs the engine itself. Spark Pulse's agent fetches the archive, checks its size and digest, and starts `entry`.",
+      "propertyNames": {
+        "pattern": "^darwin/arm64$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "sha256",
+          "size",
+          "entry"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "archive"
+            ],
+            "default": "archive"
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^https://[^@]+$"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Bytes of the archive"
+          },
+          "entry": {
+            "type": "string",
+            "pattern": "^[^/]",
+            "description": "The program inside the archive"
+          }
+        }
+      }
+    },
     "platform_build_args": {
       "type": "object",
       "description": "Per-platform overrides of build_args, keyed by an `arch` entry (linux/amd64). A multi-arch image compiles for different GPUs on each platform: sm_121 for a GB10, the desktop and datacenter architectures for an x86 host.",
