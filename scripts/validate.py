@@ -91,7 +91,9 @@ def main(argv: list[str]) -> int:
         external = bool(build.get("external"))
         problems: list[str] = []
 
-        if external:
+        if not engine.get("image"):
+            pass  # a program for a Mac: no Dockerfile, no upstream image
+        elif external:
             # Nothing here builds it, so there is no Dockerfile to find and no
             # patch queue to parse. What there must be is a record of what we
             # point at: for an engine we only pull, the upstream image *is* the

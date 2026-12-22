@@ -132,7 +132,9 @@ image. `verified` records hardware evidence.
 
 `artifacts` is the engine as a download, for a Mac, which runs no container:
 the archive's `url`, `sha256`, `size` and the program to start (`entry`), under
-`darwin/arm64`. `arch` stays the image's platforms.
+`darwin/arm64`. `arch` stays the image's platforms. With `kind: system` the
+program is part of macOS and only `entry` is given: `engines/apple` is the
+language model macOS 27 ships. An engine for a Mac alone has no `image`.
 
 Two fields are for an engine Spark Pulse has no class for, which it renders
 from the spec alone and takes to serve chat:

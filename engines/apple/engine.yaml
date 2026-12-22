@@ -1,0 +1,33 @@
+# The language model macOS 27 ships, served by Spark Pulse's agent in front of
+# Apple's own `/usr/bin/fm serve`. Nothing is built, published or downloaded:
+# the engine is this file. The operator accepts Apple's terms on the Mac, with
+# `sudo fm license`; the pre-flight says so when they have not.
+schema_version: "1"
+engine: apple
+variant: default
+version: 0.1.0
+description: The language model that ships with macOS 27 on Apple silicon. Context of 8,192 tokens, one request at a time, no tools.
+artifacts:
+  darwin/arm64:
+    kind: system
+    entry: apple-model
+
+sources: {}
+
+runtime:
+  serve: apple-model
+  # The model is the system's: a recipe for this engine says `model: none`.
+  model_arg: none
+  readiness: /health
+  models_endpoint: /v1/models
+  ports: {api: 8080}
+  param_flags:
+    host: --host
+    port: --port
+
+capabilities: {mods: false, pr_mods: false, solo: true, cluster: false, mesh: false, serves: [chat]}
+verified:
+  - {nodes: 1, tp: 1, model: none, date: "2026-12-22",
+     notes: "Mac mini M6 (16 GB, macOS 27.0.1), deployed through Spark Pulse:
+     running 1.9s after the deploy, a streamed chat with its first text after
+     0.75s. About 49 tok/s, measured through Apple's framework."}

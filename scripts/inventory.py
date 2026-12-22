@@ -37,21 +37,23 @@ def main() -> int:
         engine = yaml.safe_load(path.read_text())
         # An engine we build is pulled at the version we gave it. One we only
         # point at is pulled at whatever its publisher called it.
-        tag = f'{engine["image"]}:{engine.get("tag") or engine["version"]}'
+        # One for a Mac alone has no image, and nothing to pull.
+        image = engine.get("image", "")
+        tag = f'{image}:{engine.get("tag") or engine["version"]}' if image else None
         digest = digests.get(tag)
         entry = {
             "id": path.parent.name,
             "engine": engine["engine"],
             "variant": engine["variant"],
             "version": engine["version"],
-            "image": engine["image"],
+            "image": image,
             "tag": tag,
-            "ref": f'{engine["image"]}@{digest}' if digest else tag,
+            "ref": f'{image}@{digest}' if digest else tag,
             "digest": digest,
             # An entry with no digest was never published. Advertising it
             # anyway makes a consumer pull an image that does not exist and
             # get a 403, so say so rather than let them find out.
-            "available": bool(digest) if digests else True,
+            "available": bool(digest) if digests and image else True,
             "legacy_tags": list(engine.get("legacy_tags", [])),
             "description": engine.get("description", ""),
             "capabilities": dict(engine.get("capabilities", {})),
