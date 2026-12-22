@@ -119,6 +119,20 @@ worker rank exposes its GPU over TCP and the head passes `--rpc host:50052`.
 It costs one small backend and one binary in the default variant, which is
 cheaper than the two builds diverging over a cmake flag.
 
+### MLX on a Mac
+
+`engines/mlx` is not an image. A Mac runs no container, and Spark Pulse's agent
+installs an engine as an archive with one program in it, never an interpreter,
+which could run any code. So PyInstaller freezes `mlx_lm.server` into
+`mlx-server`, with the Python packages pinned in `requirements.txt`.
+`mlx_server.py` says what it changes of upstream's server, and `smoke_test.py`
+checks it.
+
+`build-mlx` builds and tests it on a hosted Mac for every pull request that
+touches it, and publishes nothing. Run by hand with `publish`, it makes the
+release `mlx-server-<version>`; its digest and size then go into the engine's
+`artifacts`.
+
 ## engine.yaml
 
 `sources` pins every input (git SHA or tag, package version, base image); for

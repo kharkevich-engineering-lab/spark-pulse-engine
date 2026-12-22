@@ -1,0 +1,70 @@
+name: build-mlx
+
+# mlx_lm.server as one program for Apple silicon (README, "MLX on a Mac").
+# A pull request builds and tests it. Only a run by hand with `publish` makes a
+# release, and never over one that exists: Spark Pulse pins its digest.
+
+on:
+  pull_request:
+    paths:
+      - "engines/mlx/**"
+      - ".github/workflows/build-mlx.yml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version of the release, e.g. 0.1.0"
+        required: true
+      publish:
+        description: "Make the release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  MODEL: mlx-community/Qwen3-0.6B-8bit
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -r engines/mlx/requirements.txt
+      - name: Build
+        run: engines/mlx/build.sh
+      - name: Try it
+        run: |
+          python3 -c "import os; from huggingface_hub import snapshot_download; snapshot_download(os.environ['MODEL'])"
+          python3 engines/mlx/smoke_test.py "$PWD/engines/mlx/dist/mlx-server/mlx-server" "$MODEL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mlx-server
+          path: engines/mlx/dist/mlx-server-macos-arm64.tar.gz
+          compression-level: 0
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: mlx-server
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -eu
+          case "$VERSION" in *[!0-9.]*|"") echo "not a version: $VERSION" >&2; exit 1;; esac
+          F=mlx-server-macos-arm64.tar.gz
+          printf 'sha256 `%s`, %s bytes\n' "$(sha256sum $F | cut -d' ' -f1)" "$(stat -c %s $F)" | tee notes.md
+          gh release create "mlx-server-$VERSION" "$F" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --latest=false --title "mlx-server $VERSION" --notes-file notes.md

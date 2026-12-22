@@ -4,3 +4,6 @@ wheels/
 *.log
 .venv/
 __pycache__/
+engines/mlx/dist/
+engines/mlx/build/
+*.spec
