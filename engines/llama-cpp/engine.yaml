@@ -12,6 +12,14 @@ legacy_tags: []
 # workstation alike.
 arch: [linux/arm64, linux/amd64]
 gpu_arch: ["12.1a", "8.0", "8.6", "8.9", "9.0", "12.0"]
+# A Mac runs no container: upstream's own Metal build of tag b13584, which is
+# newer than the image's pin below.
+artifacts:
+  darwin/arm64:
+    url: https://github.com/ggml-org/llama.cpp/releases/download/b13584/llama-b13584-bin-macos-arm64.tar.gz
+    sha256: 2318a254774bdb4b77aa3aca1f2f0382175371b8fed78a5f2dee7ca9e158ada8
+    size: 17884868
+    entry: llama-b13584/llama-server
 
 sources:
   base: {image: nvidia/cuda:13.0.3-devel-ubuntu24.04}
@@ -78,6 +86,11 @@ runtime:
 
 capabilities: {mods: false, pr_mods: false, solo: true, cluster: false, mesh: false}
 verified:
+  - {nodes: 1, tp: 1, model: Qwen/Qwen3-0.6B-GGUF:Q8_0, date: "2026-12-22",
+     notes: "the darwin/arm64 build on a Mac mini M6 (16 GB, macOS 27.0.1),
+     deployed through Spark Pulse: ready in 10s with the engine's download, a
+     streamed chat at 166 tok/s with -ngl 99, /metrics read by the control
+     plane."}
   - {nodes: 1, tp: 1, model: Qwen/Qwen2.5-0.5B-Instruct-GGUF:q8_0, date: "2026-09-07",
      notes: "scripts/smoke-test.sh on GB10 (driver 580.159.03), image 0.1.2 built
      from llama.cpp 73ab7599 (tag b10840); ready in 5s, /v1/models and a chat
