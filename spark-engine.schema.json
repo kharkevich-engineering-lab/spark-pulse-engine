@@ -4,12 +4,23 @@
   "title": "Spark Pulse Engine",
   "description": "Metadata for one engine image consumed by the Spark Pulse engine registry.",
   "type": "object",
+  "anyOf": [
+    {
+      "required": [
+        "image"
+      ]
+    },
+    {
+      "required": [
+        "artifacts"
+      ]
+    }
+  ],
   "additionalProperties": false,
   "required": [
     "schema_version",
     "engine",
     "variant",
-    "image",
     "version",
     "runtime",
     "capabilities",
@@ -119,18 +130,44 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "url",
-          "sha256",
-          "size",
           "entry"
         ],
+        "if": {
+          "required": [
+            "kind"
+          ],
+          "properties": {
+            "kind": {
+              "const": "system"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "url": false,
+            "sha256": false,
+            "size": false,
+            "entry": {
+              "const": "apple-model"
+            }
+          }
+        },
+        "else": {
+          "required": [
+            "url",
+            "sha256",
+            "size"
+          ]
+        },
         "properties": {
           "kind": {
             "type": "string",
             "enum": [
-              "archive"
+              "archive",
+              "system"
             ],
-            "default": "archive"
+            "default": "archive",
+            "description": "`system` is part of macOS and served by Spark Pulse's agent: `entry` names it and nothing is fetched"
           },
           "url": {
             "type": "string",

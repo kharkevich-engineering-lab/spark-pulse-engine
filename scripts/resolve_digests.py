@@ -167,7 +167,9 @@ def main() -> int:
         engine = yaml.safe_load(path.read_text())
         # An engine built here is published at the version we gave it; one we
         # only point at keeps whatever tag its publisher uses.
-        image = engine["image"]
+        image = engine.get("image")
+        if not image:
+            continue  # a program for a Mac
         tag = str(engine.get("tag") or engine["version"])
         digest = digest_of(image, tag, ns.username, ns.password)
         if digest:
