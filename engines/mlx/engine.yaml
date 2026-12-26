@@ -1,0 +1,32 @@
+# mlx_lm.server for a Mac, frozen into one program by build.sh (README, "MLX on
+# a Mac"). `mlx_server.py` says what it changes of upstream's server. It loads
+# MLX repositories (mlx-community/…), not GGUF, and only from the local cache.
+schema_version: "1"
+engine: mlx
+variant: default
+version: 0.1.0
+description: mlx-lm's server on Apple silicon, for models in the MLX format.
+artifacts:
+  darwin/arm64:
+    url: https://github.com/kharkevich-engineering-lab/spark-pulse-engine/releases/download/mlx-server-0.1.0/mlx-server-macos-arm64.tar.gz
+    sha256: c8f37ce7d1a35fea702f8aa7fab9b683c91c291f61c2a5f9dc2c0a8ef91f4302
+    size: 155038761
+    entry: mlx-server/mlx-server
+
+# requirements.txt pins every package of the program.
+sources: {}
+
+runtime:
+  serve: mlx-server
+  model_arg: --model
+  # 503 until the model is loaded.
+  readiness: /health
+  models_endpoint: /v1/models
+  # It publishes no metrics, and takes no context length: the model's own.
+  ports: {api: 8080}
+  cache_mounts: [~/.cache/huggingface]
+  param_flags:
+    host: --host
+    port: --port
+
+capabilities: {mods: false, pr_mods: false, solo: true, cluster: false, mesh: false}
